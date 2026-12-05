@@ -1,0 +1,46 @@
+@baseUrl = http://localhost:8080
+@accessToken = replace-after-login
+
+### Register
+POST {{baseUrl}}/api/v1/auth/register
+Content-Type: application/json
+
+{"email":"person@example.test","password":"a-long-unique-passphrase","fullName":"Example Person"}
+
+### Verify email
+POST {{baseUrl}}/api/v1/auth/verify-email
+Content-Type: application/json
+
+{"token":"TOKEN_FROM_EMAIL"}
+
+### Web login (refresh cookie + CSRF response)
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"person@example.test","password":"a-long-unique-passphrase","deviceName":"Chrome"}
+
+### Mobile login (stores refresh token in native secure storage)
+POST {{baseUrl}}/api/v1/auth/mobile/login
+Content-Type: application/json
+
+{"email":"person@example.test","password":"a-long-unique-passphrase","deviceType":"ANDROID","deviceName":"Pixel"}
+
+### Current account
+GET {{baseUrl}}/api/v1/auth/me
+Authorization: Bearer {{accessToken}}
+
+### Forgot password (generic response)
+POST {{baseUrl}}/api/v1/auth/forgot-password
+Content-Type: application/json
+
+{"email":"person@example.test"}
+
+### Reset password
+POST {{baseUrl}}/api/v1/auth/reset-password
+Content-Type: application/json
+
+{"token":"TOKEN_FROM_EMAIL","newPassword":"a-new-long-unique-passphrase"}
+
+### List sessions
+GET {{baseUrl}}/api/v1/auth/sessions
+Authorization: Bearer {{accessToken}}

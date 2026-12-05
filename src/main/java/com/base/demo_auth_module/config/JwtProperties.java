@@ -1,19 +1,47 @@
+
 package com.base.demo_auth_module.config;
 
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.NotBlank;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
+
+import java.time.Duration;
 
 @Getter
 @Setter
+@Validated
 @ConfigurationProperties(prefix = "app.jwt")
 public class JwtProperties {
 
-    private String secret;
+    @NotBlank
+    private String privateKeyPem;
+    @NotBlank
+    private String publicKeyPem;
+    @NotBlank
+    private String keyId;
+    @NotBlank
+    private String issuer;
+    @NotBlank
+    private String audience;
 
-    private long accessTokenExpiration;
+    // Optional previous verification key allows rotation overlap until old access
+    // tokens expire. The previous private key is never needed by this service.
+    private String previousKeyId;
+    private String previousPublicKeyPem;
 
-    private long refreshTokenExpiration;
+    @NotNull
+    @Positive
+    private Duration accessTokenExpiration = Duration.ofMinutes(15);
 
-    private long rememberMeRefreshTokenExpiration;
+    @NotNull
+    @Positive
+    private Duration refreshTokenExpiration = Duration.ofDays(7);
+
+    @NotNull
+    @Positive
+    private Duration rememberMeRefreshTokenExpiration = Duration.ofDays(30);
 }
