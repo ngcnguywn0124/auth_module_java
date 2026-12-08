@@ -2,6 +2,7 @@ package com.base.demo_auth_module.modules.rbac.service.impl;
 
 import com.base.demo_auth_module.modules.rbac.service.RbacService;
 import com.base.demo_auth_module.modules.rbac.service.RoleAdministrationService;
+import com.base.demo_auth_module.modules.rbac.dto.response.RoleResponse;
 
 import com.base.demo_auth_module.modules.audit.entity.AuditLog;
 import com.base.demo_auth_module.modules.audit.repository.AuditLogRepository;
@@ -36,20 +37,19 @@ public class RoleAdministrationServiceImpl implements RoleAdministrationService 
 
     @PreAuthorize("hasAuthority('role:create')")
     @Transactional
-    public RbacService.RoleView create(CustomUserPrincipal actor, String code, String name,
+    public RoleResponse create(CustomUserPrincipal actor, String code, String name,
                                       String description, List<String> permissionCodes) {
         List<String> codes = validatePermissions(actor, permissionCodes);
         if (roles.existsByCode(code)) throw new AppException(ErrorCode.ROLE_ALREADY_EXISTS);
         Role role = roles.saveAndFlush(new Role(code, name.trim(), description));
         replacePermissions(role.getId(), codes);
         audit(actor, "RBAC_ROLE_CREATED", role, codes);
-        return new RbacService.RoleView(role.getId(), role.getCode(), role.getName(),
-                role.getDescription(), false, codes);
+        return RoleResponse.from(role);
     }
 
     @PreAuthorize("hasAuthority('role:update')")
     @Transactional
-    public RbacService.RoleView update(CustomUserPrincipal actor, UUID roleId, String name,
+    public RoleResponse update(CustomUserPrincipal actor, UUID roleId, String name,
                                       String description, List<String> permissionCodes) {
         Role role = roles.findByIdForUpdate(roleId)
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
@@ -59,8 +59,7 @@ public class RoleAdministrationServiceImpl implements RoleAdministrationService 
         role.updateDetails(name.trim(), description);
         replacePermissions(roleId, codes);
         audit(actor, "RBAC_ROLE_UPDATED", role, codes);
-        return new RbacService.RoleView(role.getId(), role.getCode(), role.getName(),
-                role.getDescription(), false, codes);
+        return RoleResponse.from(role);
     }
 
     @PreAuthorize("hasAuthority('role:delete')")

@@ -1,6 +1,7 @@
 package com.base.demo_auth_module.modules.session.service.impl;
 
 import com.base.demo_auth_module.modules.session.service.SessionManagementService;
+import com.base.demo_auth_module.modules.session.dto.response.SessionResponse;
 
 import com.base.demo_auth_module.modules.audit.entity.AuditLog;
 import com.base.demo_auth_module.modules.audit.repository.AuditLogRepository;
@@ -27,9 +28,9 @@ public class SessionManagementServiceImpl implements SessionManagementService {
     private final AuditLogRepository auditLogs;
 
     @Transactional(readOnly = true)
-    public List<SessionView> list(UUID userId) {
+    public List<SessionResponse> list(UUID userId) {
         return sessions.findAllByUser_IdOrderByLastUsedAtDesc(userId).stream()
-                .map(SessionView::from).toList();
+                .map(SessionResponse::from).toList();
     }
 
     @Transactional

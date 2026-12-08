@@ -1,6 +1,8 @@
 package com.base.demo_auth_module.modules.auth.service;
 
 import com.base.demo_auth_module.modules.auth.security.CustomUserPrincipal;
+import com.base.demo_auth_module.modules.auth.dto.response.AccountResponse;
+import com.base.demo_auth_module.modules.auth.dto.response.AuthTokensResponse;
 
 import java.net.InetAddress;
 import java.util.UUID;
@@ -13,10 +15,10 @@ public interface AuthService {
 
     void resendVerification(String email, String clientIp);
 
-    LoginResult login(String email, String password, String deviceType, String deviceName,
+    AuthTokensResponse login(String email, String password, String deviceType, String deviceName,
                       String userAgent, InetAddress remoteAddress);
 
-    LoginResult refresh(String rawRefreshToken);
+    AuthTokensResponse refresh(String rawRefreshToken);
 
     void logout(String rawRefreshToken);
 
@@ -27,10 +29,5 @@ public interface AuthService {
     void changePassword(CustomUserPrincipal principal, String currentPassword,
                         String newPassword, String clientIp);
 
-    AccountView account(CustomUserPrincipal principal);
-
-    record LoginResult(String accessToken, long expiresIn, String refreshToken,
-                       UUID sessionId, AccountView user) { }
-
-    record AccountView(UUID id, String email, String fullName) { }
+    AccountResponse account(CustomUserPrincipal principal);
 }

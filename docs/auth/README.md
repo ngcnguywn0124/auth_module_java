@@ -2,6 +2,8 @@
 
 ## Package layout
 
+See [the package structure guide](PROJECT_STRUCTURE.md) for the full package tree and conventions for adding a feature.
+
 The implementation is organized by feature under `modules`: `auth` owns registration, credentials, token issuance and authentication adapters; `session` owns server sessions and refresh-token rotation; `rbac` owns roles and permissions; `user` owns account persistence; and `audit` owns security audit records. `config` contains Spring wiring, while `common` holds shared errors, response types and small cross-feature utilities. Controllers are kept in each feature's `controller` package; persistence models and repositories stay with their owning feature. Service contracts stay in each feature's `service` package, with Spring implementations in `service/impl`; for example, `modules/auth/service/AuthService.java` is implemented by `modules/auth/service/impl/AuthServiceImpl.java` and injected into the controller by interface. The same pattern is used for token, auth, RBAC and session services. Infrastructure adapters with their own contracts live under `security/impl` or `notification/impl`.
 
 ## Implemented in this iteration

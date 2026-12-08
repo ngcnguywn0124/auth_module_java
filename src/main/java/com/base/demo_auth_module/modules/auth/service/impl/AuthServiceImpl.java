@@ -7,6 +7,8 @@ import com.base.demo_auth_module.modules.auth.notification.EmailService;
 import com.base.demo_auth_module.modules.auth.security.AuthUserDetailsService;
 import com.base.demo_auth_module.modules.auth.security.CustomUserPrincipal;
 import com.base.demo_auth_module.modules.auth.service.AuthService;
+import com.base.demo_auth_module.modules.auth.dto.response.AccountResponse;
+import com.base.demo_auth_module.modules.auth.dto.response.AuthTokensResponse;
 import com.base.demo_auth_module.modules.auth.service.LoginAttemptWorkflow;
 import com.base.demo_auth_module.modules.auth.service.PasswordChangeWorkflow;
 import com.base.demo_auth_module.modules.auth.service.PasswordRehashWorkflow;
@@ -84,7 +86,7 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public LoginResult login(String email, String password, String deviceType, String deviceName,
+    public AuthTokensResponse login(String email, String password, String deviceType, String deviceName,
                              String userAgent, InetAddress remoteAddress) {
         String address = remoteAddress == null ? "unknown" : remoteAddress.getHostAddress();
         requireAllowed("login-ip", address, authProperties.getLoginIpPer15Minutes(), Duration.ofMinutes(15));
@@ -105,13 +107,13 @@ public class AuthServiceImpl implements AuthService {
         passwordRehashWorkflow.rehashIfNeeded(principal.getId(), password);
         SessionWorkflow.SessionCredentials credentials = sessionWorkflow.create(principal.user(),
                 deviceType, deviceName, remoteAddress, userAgent);
-        return new LoginResult(jwtService.createAccessToken(principal.user(), credentials.session().getId()),
+        return new AuthTokensResponse(jwtService.createAccessToken(principal.user(), credentials.session().getId()),
                 jwtService.getAccessTokenExpiresInSeconds(), credentials.rawRefreshToken(),
                 credentials.session().getId(), account(principal));
     }
 
     @Override
-    public LoginResult refresh(String rawRefreshToken) {
+    public AuthTokensResponse refresh(String rawRefreshToken) {
         RefreshWorkflow.Rotation rotation = refreshWorkflow.rotate(rawRefreshToken);
         if (!rotation.isSuccessful()) {
             if (rotation.rejection() == RefreshWorkflow.RejectReason.REUSE_DETECTED) {
@@ -122,7 +124,7 @@ public class AuthServiceImpl implements AuthService {
         }
         CustomUserPrincipal principal = (CustomUserPrincipal) userDetailsService
                 .loadUserById(rotation.session().getUser().getId());
-        return new LoginResult(rotation.accessToken(), jwtService.getAccessTokenExpiresInSeconds(),
+        return new AuthTokensResponse(rotation.accessToken(), jwtService.getAccessTokenExpiresInSeconds(),
                 rotation.rawRefreshToken(), rotation.session().getId(), account(principal));
     }
 
@@ -160,8 +162,8 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    public AccountView account(CustomUserPrincipal principal) {
-        return new AccountView(principal.getId(), principal.getUsername(), principal.getFullName());
+    public AccountResponse account(CustomUserPrincipal principal) {
+        return new AccountResponse(principal.getId(), principal.getUsername(), principal.getFullName());
     }
 
     private void requireAllowed(String bucket, String identity, int limit, Duration window) {

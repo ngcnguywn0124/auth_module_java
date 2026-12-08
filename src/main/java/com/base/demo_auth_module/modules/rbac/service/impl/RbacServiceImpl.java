@@ -1,6 +1,8 @@
 package com.base.demo_auth_module.modules.rbac.service.impl;
 
 import com.base.demo_auth_module.modules.rbac.service.RbacService;
+import com.base.demo_auth_module.modules.rbac.dto.response.PermissionResponse;
+import com.base.demo_auth_module.modules.rbac.dto.response.RoleResponse;
 
 import com.base.demo_auth_module.modules.audit.entity.AuditLog;
 import com.base.demo_auth_module.modules.audit.repository.AuditLogRepository;
@@ -36,22 +38,22 @@ public class RbacServiceImpl implements RbacService {
 
     @PreAuthorize("hasAuthority('role:read')")
     @Transactional(readOnly = true)
-    public List<RoleView> roles() {
-        return roles.findAllWithPermissions().stream().map(RoleView::from).toList();
+    public List<RoleResponse> roles() {
+        return roles.findAllWithPermissions().stream().map(RoleResponse::from).toList();
     }
 
     @PreAuthorize("hasAuthority('permission:read')")
     @Transactional(readOnly = true)
-    public List<PermissionView> permissions() {
-        return permissions.findAllByOrderByCodeAsc().stream().map(PermissionView::from).toList();
+    public List<PermissionResponse> permissions() {
+        return permissions.findAllByOrderByCodeAsc().stream().map(PermissionResponse::from).toList();
     }
 
     @PreAuthorize("hasAuthority('role:read')")
     @Transactional(readOnly = true)
-    public List<RoleView> userRoles(UUID userId) {
+    public List<RoleResponse> userRoles(UUID userId) {
         return users.findByIdWithRolesAndPermissions(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND))
-                .getRoles().stream().map(RoleView::from).toList();
+                .getRoles().stream().map(RoleResponse::from).toList();
     }
 
     @PreAuthorize("hasAuthority('role:assign')")
