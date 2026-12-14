@@ -5,10 +5,10 @@
 1. Open the folder containing `pom.xml` and import it as a Maven project.
 2. Select JDK 21 for the project SDK and Maven runner.
 3. Create a local PostgreSQL database, then copy `.env.example` values into a Run Configuration's environment. Activate the `local` Spring profile to enable local Swagger UI. Generate an RSA key pair as shown in `README.md` and inject the PEM contents.
-4. Start Mailpit and set `MAIL_ENABLED=true`, `MAIL_HOST=localhost`, and `MAIL_PORT=1025` for registration/reset email testing. Set `AUTH_COOKIE_SECURE=false` only for local HTTP.
+4. Generate independent `RATE_LIMIT_HMAC_KEY` and `VERIFICATION_HMAC_KEY` values with `openssl rand -hex 32`. Start Mailpit and set `MAIL_ENABLED=true`, `MAIL_HOST=localhost`, and `MAIL_PORT=1025` for registration/reset code testing. Set `AUTH_COOKIE_SECURE=false` only for local HTTP.
 5. Run `DemoAuthModuleApplication`. Flyway applies pending migrations at startup.
 6. Open `http://localhost:8080/swagger-ui.html`; health status is `http://localhost:8080/actuator/health`.
-7. Run focused tests with `mvnw.cmd "-Dtest=JwtServiceTest,JwtPropertiesValidationTest,PasswordEncoderTest,LoginAttemptPolicyTest,RefreshWorkflowTest" test`; run the full suite with `mvnw.cmd test` after configuring PostgreSQL.
+7. Run focused tests with `mvnw.cmd "-Dtest=InitialSuperAdminBootstrapServiceImplTest,StrongPasswordValidatorTest,VerificationCodeServiceTest,UserAgentDisplayNameServiceTest,UserVerificationTest,GlobalExceptionHandlerTest,TraceIdFilterTest,RefreshWorkflowTest,JwtServiceTest,JwtPropertiesValidationTest,PasswordEncoderTest,LoginAttemptPolicyTest" test`; run the full suite with `mvnw.cmd test` after configuring PostgreSQL.
 
 ## VS Code
 
@@ -19,4 +19,4 @@
 
 ## Codex / Antigravity
 
-Reopen `C:\base_module\demo_auth_module` as the workspace and include the repository's `AGENTS.md` instructions. Before auth changes, inspect `pom.xml`, `application.properties`, all `db/migration` files, the relevant `security`/`config` packages, and `docs/auth`. Keep migrations forward-only and align API examples with actual controller routes. Useful commands are `mvnw.cmd -DskipTests compile`, `mvnw.cmd "-Dtest=JwtServiceTest,JwtPropertiesValidationTest,PasswordEncoderTest,LoginAttemptPolicyTest,RefreshWorkflowTest" test`, and `mvnw.cmd test` with a reachable PostgreSQL database. Do not place production secrets or signing keys in prompts or source files.
+Reopen `C:\base_module\demo_auth_module` as the workspace and include the repository's `AGENTS.md` instructions. Before auth changes, inspect `pom.xml`, `application.properties`, all `db/migration` files, the relevant `security`/`config` packages, and `docs/auth`. Keep migrations forward-only and align API examples with actual controller routes. Useful commands are `mvnw.cmd -DskipTests compile`, the focused test command above, and `mvnw.cmd test` with a reachable PostgreSQL database. Do not place production secrets or signing keys in prompts or source files.

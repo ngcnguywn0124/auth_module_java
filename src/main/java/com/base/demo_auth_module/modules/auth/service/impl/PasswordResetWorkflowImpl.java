@@ -6,13 +6,12 @@ import com.base.demo_auth_module.modules.audit.entity.AuditLog;
 import com.base.demo_auth_module.modules.audit.repository.AuditLogRepository;
 import com.base.demo_auth_module.modules.auth.entity.UserVerification;
 import com.base.demo_auth_module.modules.auth.repository.UserVerificationRepository;
+import com.base.demo_auth_module.modules.auth.service.VerificationCodeService;
+import com.base.demo_auth_module.config.VerificationProperties;
 import com.base.demo_auth_module.modules.session.service.SessionManagementService;
 import com.base.demo_auth_module.modules.session.service.SessionWorkflow;
 import com.base.demo_auth_module.modules.user.entity.User;
-import com.base.demo_auth_module.common.util.TokenSecrets;
 import com.base.demo_auth_module.modules.user.repository.UserRepository;
-import com.base.demo_auth_module.common.exception.AppException;
-import com.base.demo_auth_module.common.exception.ErrorCode;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -28,15 +27,20 @@ public class PasswordResetWorkflowImpl implements PasswordResetWorkflow {
     private final PasswordEncoder passwords;
     private final SessionManagementService sessions;
     private final AuditLogRepository auditLogs;
+    private final VerificationCodeService verificationCodes;
+    private final VerificationProperties verificationProperties;
 
     public PasswordResetWorkflowImpl(UserRepository users, UserVerificationRepository verifications,
                                  PasswordEncoder passwords, SessionManagementService sessions,
-                                 AuditLogRepository auditLogs) {
+                                 AuditLogRepository auditLogs, VerificationCodeService verificationCodes,
+                                 VerificationProperties verificationProperties) {
         this.users = users;
         this.verifications = verifications;
         this.passwords = passwords;
         this.sessions = sessions;
         this.auditLogs = auditLogs;
+        this.verificationCodes = verificationCodes;
+        this.verificationProperties = verificationProperties;
     }
 
     @Transactional
@@ -45,25 +49,28 @@ public class PasswordResetWorkflowImpl implements PasswordResetWorkflow {
         if (user == null || !"ACTIVE".equals(user.getStatus()) || user.getEmailVerifiedAt() == null) return null;
         Instant now = Instant.now();
         verifications.invalidateOpen(user.getId(), "PASSWORD_RESET", now);
-        String raw = TokenSecrets.generate();
-        verifications.save(new UserVerification(user, "PASSWORD_RESET", "LINK", user.getEmail(),
-                TokenSecrets.sha256(raw), (short) 5, now, now.plus(30, ChronoUnit.MINUTES)));
-        return new ResetRequest(user.getEmail(), raw);
+        String code = verificationCodes.generate();
+        verifications.save(new UserVerification(user, "PASSWORD_RESET", "OTP", user.getEmail(),
+                verificationCodes.digest(code), (short) verificationProperties.getMaxAttempts(), now,
+                now.plus(verificationProperties.getOtpExpirationMinutes(), ChronoUnit.MINUTES)));
+        return new ResetRequest(user.getEmail(), code);
     }
 
     @Transactional
-    public void complete(String rawToken, String newPassword) {
-        String digest = TokenSecrets.sha256(rawToken);
-        UserVerification candidate = verifications.findByHash(digest, "PASSWORD_RESET")
-                .orElseThrow(PasswordResetWorkflowImpl::invalidToken);
-        User user = users.findByIdForUpdate(candidate.getUser().getId())
-                .orElseThrow(PasswordResetWorkflowImpl::invalidToken);
-        UserVerification verification = verifications.findForUpdate(digest, "PASSWORD_RESET")
-                .orElseThrow(PasswordResetWorkflowImpl::invalidToken);
+    public boolean complete(String email, String code, String newPassword) {
+        User user = users.findByEmailForUpdate(email).orElse(null);
+        if (user == null || !"ACTIVE".equals(user.getStatus()) || user.getEmailVerifiedAt() == null) return false;
+        UserVerification verification = verifications.findOpenForUpdate(user.getId(), "PASSWORD_RESET").orElse(null);
+        if (verification == null) return false;
         Instant now = Instant.now();
-        if (verification.getUsedAt() != null || verification.getRevokedAt() != null || !verification.getExpiresAt().isAfter(now)
-                || verification.getAttempts() >= verification.getMaxAttempts()) {
-            throw invalidToken();
+        if (!verification.getExpiresAt().isAfter(now) || verification.getAttempts() >= verification.getMaxAttempts()) {
+            return false;
+        }
+        if (!java.security.MessageDigest.isEqual(
+                verification.getTokenHash().getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                verificationCodes.digest(code).getBytes(java.nio.charset.StandardCharsets.US_ASCII))) {
+            verification.countAttempt();
+            return false;
         }
         verification.consume(now);
         verifications.invalidateOpen(user.getId(), "PASSWORD_RESET", now);
@@ -72,10 +79,7 @@ public class PasswordResetWorkflowImpl implements PasswordResetWorkflow {
         auditLogs.save(new AuditLog(user, user.getEmail(), "AUTH_PASSWORD_RESET", "USER",
                 user.getId().toString(), "Password reset completed; all sessions revoked",
                 java.util.Map.of(), now));
-    }
-
-    private static AppException invalidToken() {
-        return new AppException(ErrorCode.VERIFICATION_CODE_INVALID);
+        return true;
     }
 
 }

@@ -38,7 +38,8 @@ import java.util.List;
         CorsProperties.class,
         VerificationProperties.class,
         AppMailProperties.class,
-        RateLimitProperties.class
+        RateLimitProperties.class,
+        InitialSuperAdminProperties.class
 })
 public class SecurityConfig {
 

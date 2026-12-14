@@ -18,7 +18,4 @@ public class AppMailProperties {
     @Email
     private String from;
 
-    private String passwordResetUrl;
-
-    private String verificationUrl;
 }

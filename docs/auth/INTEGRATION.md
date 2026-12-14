@@ -9,7 +9,7 @@ const login = await fetch("https://api.example.com/api/v1/auth/login", {
   method: "POST",
   credentials: "include",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ email, password, deviceName: navigator.userAgent })
+  body: JSON.stringify({ email, password })
 });
 const session = await login.json();
 let accessToken = session.data.accessToken;
@@ -31,6 +31,8 @@ Logout is also credentialed and CSRF-protected. Frontend route guards improve na
 ## Native mobile client
 
 Use `/api/v1/auth/mobile/login` and `/api/v1/auth/mobile/refresh`. Store `refreshToken` in iOS Keychain / Android Keystore-backed storage (for Flutter, a maintained secure-storage plugin). Keep the access token in memory where possible. Never put refresh tokens in ordinary preferences, logs, analytics, or crash reports. Send the refresh token in JSON to the mobile refresh endpoint and replace it after each successful rotation. Treat refresh reuse errors as a forced sign-out and require a new login.
+
+Registration and password reset use the six-digit code delivered by email. Submit `{ email, code }` to `/api/v1/auth/verify-email`; submit `{ email, code, newPassword }` to `/api/v1/auth/reset-password`. Session names are parsed on the backend from the User-Agent and are returned in a compact form such as `Chrome trên Windows`; the raw User-Agent is not returned by the sessions API.
 
 ## New Spring business service
 

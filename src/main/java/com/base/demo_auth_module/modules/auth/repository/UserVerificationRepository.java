@@ -22,6 +22,10 @@ public interface UserVerificationRepository extends JpaRepository<UserVerificati
     @Query("select v from UserVerification v join fetch v.user where v.tokenHash = :hash and v.purpose = :purpose")
     Optional<UserVerification> findForUpdate(@Param("hash") String hash, @Param("purpose") String purpose);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select v from UserVerification v where v.user.id = :userId and v.purpose = :purpose and v.usedAt is null and v.revokedAt is null")
+    Optional<UserVerification> findOpenForUpdate(@Param("userId") UUID userId, @Param("purpose") String purpose);
+
     @Modifying
     @Query("update UserVerification v set v.revokedAt = :now where v.user.id = :userId and v.purpose = :purpose and v.usedAt is null and v.revokedAt is null")
     int invalidateOpen(@Param("userId") UUID userId, @Param("purpose") String purpose, @Param("now") Instant now);

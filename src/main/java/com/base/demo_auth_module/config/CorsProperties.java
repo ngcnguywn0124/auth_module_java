@@ -18,5 +18,5 @@ public class CorsProperties {
 
     @NotEmpty
     private List<@NotBlank String> allowedOrigins =
-            List.of("http://localhost:5173");
+            List.of("http://localhost:3000");
 }

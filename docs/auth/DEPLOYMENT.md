@@ -4,11 +4,15 @@
 
 Activate the `prod` Spring profile. `application-prod.properties` deliberately requires explicit database, JWT issuer/audience/key, CORS, and SMTP values. OpenAPI stays disabled in production. Use the `local` profile for local Swagger UI.
 
+Deploy the OTP request contract with the web/mobile clients: email verification now submits `{ email, code }`, and password reset submits `{ email, code, newPassword }`. Links or reset tokens issued by an earlier version are not accepted after this cutover; ask affected users to request a fresh code.
+
 - Terminate public traffic at HTTPS. Set `AUTH_COOKIE_SECURE=true` and use same-site frontend/API origins where practical.
 - Configure `app.cors.allowed-origins` to exact trusted origins. Do not use wildcard origins with credentials.
 - Set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` from a secret manager. Use a least-privilege application role; grant extension creation only to a migration role where required.
 - Supply the RS256 private key through a KMS/secret manager or protected external key file. Never bake it into an image or commit it. Supply the matching public PEM, stable `JWT_KEY_ID`, issuer and audience.
 - Supply a separate stable random `RATE_LIMIT_HMAC_KEY` (at least 32 characters) to all application instances. Keep it stable across JWT signing-key rotation.
+- Supply a separate random `VERIFICATION_HMAC_KEY` (at least 32 characters); do not reuse the rate-limit pepper. OTP verification and password-reset codes are HMAC-SHA-256 digested with this key.
+- Keep the verification HMAC key identical across application instances. If rotating it, wait for all outstanding OTPs to expire before switching every instance.
 - Set `MAIL_ENABLED=true` and configure authenticated TLS mail delivery. The current bounded async sender is not a durable outbox: monitor delivery and provide an operational resend path.
 - Keep `AUTH_COOKIE_SECURE=true` in production. The `prod` profile sets secure cookies and disables Swagger; the `local` profile is only for development.
 - Review rate-limit properties against expected NAT/client traffic and capacity. Rate limiting is PostgreSQL-backed and all application instances must use the same HMAC pepper so identifiers agree.
@@ -19,7 +23,18 @@ Activate the `prod` Spring profile. `application-prod.properties` deliberately r
 
 ## First Super Admin bootstrap
 
-The role catalog intentionally does not create a privileged user. Bootstrap the first Super Admin only after the application schema and role seeds have been applied, and after the intended account has completed email verification. Run this once from an authorized operator connection. Do not expose bootstrap as a public or ordinary admin API.
+The role catalog intentionally does not create a privileged user or default password. For a first deployment, create the account through the one-time startup bootstrap. After the database migrations are applied, set these variables in the protected deployment environment for one rollout:
+
+```text
+INITIAL_SUPER_ADMIN_ENABLED=true
+INITIAL_SUPER_ADMIN_EMAIL=the-operator-approved-account@example.com
+INITIAL_SUPER_ADMIN_PASSWORD=<unique secret meeting the password policy>
+INITIAL_SUPER_ADMIN_FULL_NAME=<operator-approved display name>
+```
+
+The application creates an ACTIVE account, hashes its password with Argon2id, assigns `ROLE_SUPER_ADMIN`, and writes an audit event in one database transaction. Bootstrap serializes on the seeded system role so multiple application instances cannot create separate first admins. Re-running with the same already-bootstrapped account is a no-op; a different existing Super Admin causes startup to fail. Remove the bootstrap variables from the deployment environment and secret store immediately after successful creation. Deliver the password to the approved account through the operator's secure credential channel. Never put a reusable default password in source control or a migration.
+
+For an existing verified account, the controlled `psql` procedure below remains available as an operator-only alternative. Do not expose bootstrap as a public or ordinary admin API.
 
 Example for `psql` (replace the two values with the verified account email and the operator's accountable email):
 
@@ -87,4 +102,4 @@ The transaction fails if the user is missing, inactive, unverified, soft-deleted
 - Back up PostgreSQL and test restore procedures. Keep audit-log retention aligned with legal and incident-response requirements; the module currently retains audit rows indefinitely.
 - The scheduled retention job deletes expired verification data after 30 days and old expired/revoked sessions after 90 days. Session deletion cascades to refresh-token history.
 - Do not deploy until PostgreSQL integration tests cover migrations, JPA validation, refresh concurrency/reuse, rate limits, lockout, RBAC and password reset.
-- Establish a controlled first `ROLE_SUPER_ADMIN` bootstrap operation before enabling role-assignment APIs. No automatic super-admin account is created by these migrations.
+- Run and verify the one-time environment bootstrap before handing the application to operators. Migrations intentionally create the role catalog only; they never create an account or password.

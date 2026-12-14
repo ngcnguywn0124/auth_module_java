@@ -5,13 +5,13 @@
 POST {{baseUrl}}/api/v1/auth/register
 Content-Type: application/json
 
-{"email":"person@example.test","password":"a-long-unique-passphrase","fullName":"Example Person"}
+{"email":"person@example.test","password":"A-long-unique-passphrase1!","fullName":"Example Person"}
 
 ### Verify email
 POST {{baseUrl}}/api/v1/auth/verify-email
 Content-Type: application/json
 
-{"token":"TOKEN_FROM_EMAIL"}
+{"email":"person@example.test","code":"123456"}
 
 ### Resend verification (generic response)
 POST {{baseUrl}}/api/v1/auth/resend-verification
@@ -23,13 +23,13 @@ Content-Type: application/json
 POST {{baseUrl}}/api/v1/auth/login
 Content-Type: application/json
 
-{"email":"person@example.test","password":"a-long-unique-passphrase","deviceName":"Chrome"}
+{"email":"person@example.test","password":"A-long-unique-passphrase1!"}
 
 ### Mobile login (stores refresh token in native secure storage)
 POST {{baseUrl}}/api/v1/auth/mobile/login
 Content-Type: application/json
 
-{"email":"person@example.test","password":"a-long-unique-passphrase","deviceType":"ANDROID","deviceName":"Pixel"}
+{"email":"person@example.test","password":"A-long-unique-passphrase1!","deviceType":"ANDROID"}
 
 ### Current account
 GET {{baseUrl}}/api/v1/auth/me
@@ -60,7 +60,7 @@ POST {{baseUrl}}/api/v1/auth/change-password
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
-{"currentPassword":"current-long-passphrase","newPassword":"new-unique-long-passphrase"}
+{"currentPassword":"Current-long-passphrase1!","newPassword":"New-unique-long-passphrase2!"}
 
 ### Forgot password (generic response)
 POST {{baseUrl}}/api/v1/auth/forgot-password
@@ -72,7 +72,7 @@ Content-Type: application/json
 POST {{baseUrl}}/api/v1/auth/reset-password
 Content-Type: application/json
 
-{"token":"TOKEN_FROM_EMAIL","newPassword":"a-new-long-unique-passphrase"}
+{"email":"person@example.test","code":"123456","newPassword":"A-new-unique-long-passphrase2!"}
 
 ### List sessions
 GET {{baseUrl}}/api/v1/auth/sessions

@@ -55,7 +55,7 @@ public class AuthController {
     @PostMapping("/verify-email")
     public ResponseEntity<ApiResponse<MessageResponse>> verifyEmail(@Valid @RequestBody VerifyEmailRequest request,
                                             HttpServletRequest servletRequest) {
-        authService.verifyEmail(request.token(), servletRequest.getRemoteAddr());
+        authService.verifyEmail(request.email(), request.code(), servletRequest.getRemoteAddr());
         return ResponseEntity.ok(ApiResponse.ok("Email verified.", new MessageResponse("Your account is active.")));
     }
 
@@ -80,7 +80,7 @@ public class AuthController {
     @PostMapping("/reset-password")
     public ResponseEntity<ApiResponse<MessageResponse>> resetPassword(@Valid @RequestBody ResetPasswordRequest request,
                                                HttpServletRequest servletRequest) {
-        authService.resetPassword(request.token(), request.newPassword(), servletRequest.getRemoteAddr());
+        authService.resetPassword(request.email(), request.code(), request.newPassword(), servletRequest.getRemoteAddr());
         return ResponseEntity.ok(ApiResponse.ok(new MessageResponse("Password changed. Sign in again.")));
     }
 
@@ -98,7 +98,7 @@ public class AuthController {
     public ResponseEntity<ApiResponse<WebLoginResponse>> login(@Valid @RequestBody LoginRequest request,
                                                                HttpServletRequest servletRequest) {
         AuthTokensResponse result = authService.login(request.email(), request.password(),
-                "WEB", request.deviceName(), servletRequest.getHeader("User-Agent"), remoteAddress(servletRequest));
+                "WEB", servletRequest.getHeader("User-Agent"), remoteAddress(servletRequest));
         String csrf = csrfToken();
         return ResponseEntity.ok()
                 .header("Set-Cookie", refreshCookie(result.refreshToken()).toString())
@@ -110,7 +110,7 @@ public class AuthController {
     public ResponseEntity<ApiResponse<AuthTokensResponse>> mobileLogin(@Valid @RequestBody LoginRequest request,
                                                             HttpServletRequest servletRequest) {
         return ResponseEntity.ok(ApiResponse.ok(authService.login(request.email(), request.password(),
-                request.deviceType(), request.deviceName(), servletRequest.getHeader("User-Agent"), remoteAddress(servletRequest))));
+                request.deviceType(), servletRequest.getHeader("User-Agent"), remoteAddress(servletRequest))));
     }
 
     @PostMapping("/refresh")

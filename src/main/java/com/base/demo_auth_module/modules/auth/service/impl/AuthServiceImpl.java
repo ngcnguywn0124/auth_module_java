@@ -68,14 +68,18 @@ public class AuthServiceImpl implements AuthService {
         }
         if (candidate != null) {
             RegistrationWorkflow.PendingRegistration pending = candidate;
-            queueEmail(() -> emailService.sendVerification(pending.email(), pending.rawToken()));
+            queueEmail(() -> emailService.sendVerification(pending.email(), pending.code()));
         }
     }
 
     @Override
-    public void verifyEmail(String token, String clientIp) {
+    public void verifyEmail(String email, String code, String clientIp) {
         requireAllowed("verify-ip", clientIp, authProperties.getVerifyIpPer15Minutes(), Duration.ofMinutes(15));
-        registrationWorkflow.verifyEmail(token);
+        requireAllowed("verify-account", email.toLowerCase(Locale.ROOT),
+                authProperties.getVerifyAccountPer15Minutes(), Duration.ofMinutes(15));
+        if (!registrationWorkflow.verifyEmail(email, code)) {
+            throw new AppException(ErrorCode.VERIFICATION_CODE_INVALID);
+        }
     }
 
     @Override
@@ -84,12 +88,12 @@ public class AuthServiceImpl implements AuthService {
         requireAllowed("verify-account", email.toLowerCase(Locale.ROOT),
                 authProperties.getVerifyAccountPer15Minutes(), Duration.ofMinutes(15));
         RegistrationWorkflow.PendingRegistration pending = registrationWorkflow.resendVerification(email);
-        if (pending != null) queueEmail(() -> emailService.sendVerification(pending.email(), pending.rawToken()));
+        if (pending != null) queueEmail(() -> emailService.sendVerification(pending.email(), pending.code()));
     }
 
     @Override
     @Transactional
-    public AuthTokensResponse login(String email, String password, String deviceType, String deviceName,
+    public AuthTokensResponse login(String email, String password, String deviceType,
                              String userAgent, InetAddress remoteAddress) {
         String address = remoteAddress == null ? "unknown" : remoteAddress.getHostAddress();
         requireAllowed("login-ip", address, authProperties.getLoginIpPer15Minutes(), Duration.ofMinutes(15));
@@ -109,7 +113,7 @@ public class AuthServiceImpl implements AuthService {
         CustomUserPrincipal principal = (CustomUserPrincipal) userDetailsService.loadUserByUsername(email);
         passwordRehashWorkflow.rehashIfNeeded(principal.getId(), password);
         SessionWorkflow.SessionCredentials credentials = sessionWorkflow.create(principal.user(),
-                deviceType, deviceName, remoteAddress, userAgent);
+                deviceType, remoteAddress, userAgent);
         auditLogs.save(new AuditLog(principal.user(), principal.getUsername(), "AUTH_LOGIN_SUCCESS",
                 "AUTH_SESSION", credentials.session().getId().toString(), "User login succeeded",
                 java.util.Map.of("deviceType", deviceType == null ? "unknown" : deviceType),
@@ -148,14 +152,18 @@ public class AuthServiceImpl implements AuthService {
         requireAllowed("password-reset-account", email.toLowerCase(Locale.ROOT),
                 authProperties.getResetAccountPerHour(), Duration.ofHours(1));
         PasswordResetWorkflow.ResetRequest reset = passwordResetWorkflow.request(email);
-        if (reset != null) queueEmail(() -> emailService.sendPasswordReset(reset.email(), reset.rawToken()));
+        if (reset != null) queueEmail(() -> emailService.sendPasswordReset(reset.email(), reset.code()));
     }
 
     @Override
-    public void resetPassword(String token, String newPassword, String clientIp) {
+    public void resetPassword(String email, String code, String newPassword, String clientIp) {
         requireAllowed("password-reset-confirm-ip", clientIp,
                 authProperties.getResetConfirmIpPerHour(), Duration.ofHours(1));
-        passwordResetWorkflow.complete(token, newPassword);
+        requireAllowed("password-reset-confirm-account", email.toLowerCase(Locale.ROOT),
+                authProperties.getResetAccountPerHour(), Duration.ofHours(1));
+        if (!passwordResetWorkflow.complete(email, code, newPassword)) {
+            throw new AppException(ErrorCode.VERIFICATION_CODE_INVALID);
+        }
     }
 
     @Override

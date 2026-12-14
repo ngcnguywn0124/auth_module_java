@@ -4,6 +4,7 @@ import com.base.demo_auth_module.modules.auth.notification.EmailService;
 
 
 import com.base.demo_auth_module.config.AppMailProperties;
+import com.base.demo_auth_module.config.VerificationProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -15,28 +16,28 @@ import org.springframework.scheduling.annotation.Async;
 public class SmtpEmailService implements EmailService {
     private final JavaMailSender mailSender;
     private final AppMailProperties properties;
+    private final VerificationProperties verificationProperties;
 
     @Override
     @Async("authMailExecutor")
-    public void sendVerification(String recipient, String rawToken) {
-        send(recipient, rawToken, properties.getVerificationUrl(), "Verify your email address", "verify your email");
+    public void sendVerification(String recipient, String code) {
+        send(recipient, code, "Verify your email address", "Enter this verification code in the app:");
     }
 
     @Override
     @Async("authMailExecutor")
-    public void sendPasswordReset(String recipient, String rawToken) {
-        send(recipient, rawToken, properties.getPasswordResetUrl(), "Reset your password", "reset your password");
+    public void sendPasswordReset(String recipient, String code) {
+        send(recipient, code, "Reset your password", "Enter this password reset code in the app:");
     }
 
-    private void send(String recipient, String rawToken, String url, String subject, String action) {
+    private void send(String recipient, String code, String subject, String instruction) {
         if (!properties.isEnabled()) return;
-        String separator = url.contains("?") ? "&" : "?";
         SimpleMailMessage message = new SimpleMailMessage();
         message.setFrom(properties.getFrom());
         message.setTo(recipient);
         message.setSubject(subject);
-        message.setText("Open this link to " + action + ": " + url
-                + separator + "token=" + rawToken);
+        message.setText(instruction + "\n\n" + code + "\n\nThis code expires in "
+                + verificationProperties.getOtpExpirationMinutes() + " minutes and can only be used once.");
         mailSender.send(message);
     }
 }

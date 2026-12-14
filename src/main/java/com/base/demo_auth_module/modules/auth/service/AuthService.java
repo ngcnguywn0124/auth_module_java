@@ -11,11 +11,11 @@ import java.util.UUID;
 public interface AuthService {
     void register(String email, String password, String fullName, String clientIp);
 
-    void verifyEmail(String token, String clientIp);
+    void verifyEmail(String email, String code, String clientIp);
 
     void resendVerification(String email, String clientIp);
 
-    AuthTokensResponse login(String email, String password, String deviceType, String deviceName,
+    AuthTokensResponse login(String email, String password, String deviceType,
                       String userAgent, InetAddress remoteAddress);
 
     AuthTokensResponse refresh(String rawRefreshToken);
@@ -24,7 +24,7 @@ public interface AuthService {
 
     void requestPasswordReset(String email, String clientIp);
 
-    void resetPassword(String token, String newPassword, String clientIp);
+    void resetPassword(String email, String code, String newPassword, String clientIp);
 
     void changePassword(CustomUserPrincipal principal, String currentPassword,
                         String newPassword, String clientIp);

@@ -10,16 +10,18 @@ The implementation is organized by feature under `modules`: `auth` owns registra
 
 - Java 21, Spring Boot 4.2, PostgreSQL, Flyway and Hibernate validation.
 - Password hashing uses Spring Security Argon2id with Bouncy Castle.
+- New and changed passwords must be 12–128 characters and include uppercase and lowercase letters, a number, and a special character.
+- Set `VERIFICATION_HMAC_KEY` to a random secret of at least 32 characters, generated separately from the rate-limit pepper (for example, `openssl rand -hex 32`).
 - Login checks whether a stored Argon2 hash needs upgrading and rehashes it after successful authentication.
-- Registration creates a `PENDING_VERIFICATION` user with the seeded `ROLE_USER` role. A random 256-bit verification secret is emailed, while only its SHA-256 digest is stored.
-- Email verification is single use, expires after 15 minutes, and activates the account.
+- Registration creates a `PENDING_VERIFICATION` user with the seeded `ROLE_USER` role. A six-digit verification code is emailed; only its HMAC-SHA-256 digest is stored.
+- Email verification codes are single use, expire after five minutes by default, and activate the account after successful verification. Failed guesses are counted up to the configured attempt limit.
 - Login issues a short-lived RS256 access JWT. Claims include `sub`, `iss`, `aud`, `iat`, `exp`, `jti`, `kid`, and authority codes. Verification checks signature, issuer, audience, algorithm and key ID.
 - `/.well-known/jwks.json` publishes the active public key and an optional previous public key for rotation overlap.
 - Login creates a server-side session and a 256-bit opaque refresh token; only its SHA-256 digest is stored. A session is the token family, as defined by the schema. Rotation locks the session/token rows, links token replacements, detects reuse, revokes that session/family, and writes an audit event.
 - Web login/refresh uses an HttpOnly refresh cookie with a double-submit CSRF token. Mobile login/refresh returns credentials in JSON for native secure storage.
 - Access JWTs include a session ID and are rejected after session revocation, account disablement, idle timeout, or absolute expiry.
 - JWT requests reload the account and authorities from PostgreSQL, so status and permission changes take effect on subsequent requests.
-- Forgot-password responses are enumeration-resistant; reset tokens are one-time, digest-only and expire after 30 minutes. Reset revokes every session. Password change requires re-authentication, retains the current session, revokes other sessions and writes an audit event.
+- Forgot-password responses are enumeration-resistant; reset codes are one-time, HMAC-digest-only and use the configured OTP expiration and attempt limits. Reset revokes every session. Password change requires re-authentication, retains the current session, revokes other sessions and writes an audit event.
 - PostgreSQL-backed rate limits cover registration, verification, login, reset and password change. Identity keys are HMACed before persistence; old buckets are removed after 48 hours.
 - Invalid credentials update a database-backed failed-login counter under a user-row lock; repeated failures temporarily lock the account and create an audit event. Locks clear after their configured duration.
 - Role/permission reads and user-role assignment APIs are permission-gated. Self role changes are blocked; assigning or revoking `ROLE_ADMIN`/`ROLE_SUPER_ADMIN` requires `ROLE_SUPER_ADMIN`; the last super-admin assignment cannot be removed.
@@ -29,10 +31,10 @@ The implementation is organized by feature under `modules`: `auth` owns registra
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | POST | `/api/v1/auth/register` | Public | Register; returns a generic accepted message |
-| POST | `/api/v1/auth/verify-email` | Public | Consume a one-time email verification token |
-| POST | `/api/v1/auth/resend-verification` | Public | Resend a pending verification link; response does not disclose account state |
-| POST | `/api/v1/auth/forgot-password` | Public | Request a reset email; response does not disclose account existence |
-| POST | `/api/v1/auth/reset-password` | Public | Consume one-time reset token and revoke all sessions |
+| POST | `/api/v1/auth/verify-email` | Public | Verify email using an address and six-digit code |
+| POST | `/api/v1/auth/resend-verification` | Public | Resend a pending verification code; response does not disclose account state |
+| POST | `/api/v1/auth/forgot-password` | Public | Request a reset code by email; response does not disclose account existence |
+| POST | `/api/v1/auth/reset-password` | Public | Confirm email and six-digit reset code, then revoke all sessions |
 | POST | `/api/v1/auth/change-password` | Bearer token + current password | Change password, retain current session and revoke others |
 | POST | `/api/v1/auth/login` | Public | Web login; sets refresh/CSRF cookies and returns the access token |
 | POST | `/api/v1/auth/mobile/login` | Public | Native login; returns access and refresh credentials in JSON |
@@ -81,14 +83,14 @@ Register:
 ```sh
 curl -X POST http://localhost:8080/api/v1/auth/register \
   -H 'Content-Type: application/json' \
-  -d '{"email":"person@example.test","password":"a-long-unique-passphrase","fullName":"Example Person"}'
+  -d '{"email":"person@example.test","password":"A-long-unique-passphrase1!","fullName":"Example Person"}'
 ```
 
-Verify with the token from the email link:
+Verify with the code from the email:
 
 ```sh
 curl -X POST http://localhost:8080/api/v1/auth/verify-email \
-  -H 'Content-Type: application/json' -d '{"token":"TOKEN_FROM_EMAIL"}'
+  -H 'Content-Type: application/json' -d '{"email":"person@example.test","code":"123456"}'
 ```
 
 Web login sets the HttpOnly refresh cookie and returns an access token and CSRF token. Keep the access token in memory and include credentials on refresh/logout requests:
@@ -96,7 +98,7 @@ Web login sets the HttpOnly refresh cookie and returns an access token and CSRF 
 ```sh
 curl -X POST http://localhost:8080/api/v1/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"person@example.test","password":"a-long-unique-passphrase"}'
+  -d '{"email":"person@example.test","password":"A-long-unique-passphrase1!"}'
 
 curl http://localhost:8080/api/v1/auth/me \
   -H 'Authorization: Bearer ACCESS_TOKEN'
@@ -146,12 +148,12 @@ curl -X POST http://localhost:8080/api/v1/auth/forgot-password \
 
 curl -X POST http://localhost:8080/api/v1/auth/reset-password \
   -H 'Content-Type: application/json' \
-  -d '{"token":"TOKEN_FROM_EMAIL","newPassword":"a-new-long-unique-passphrase"}'
+  -d '{"email":"person@example.test","code":"123456","newPassword":"A-new-unique-passphrase2!"}'
 ```
 
 ## Outstanding production work
 
-This implementation is not production complete. Object ownership checks belong in host business modules; the documented first `ROLE_SUPER_ADMIN` bootstrap still requires controlled execution. Authentication metrics export, a reliable transactional mail outbox, and PostgreSQL integration tests remain. Request trace IDs and audit context are implemented. The repository includes an `.http` request collection; refresh concurrency, lockout behavior, RBAC rules and migrations still need PostgreSQL integration coverage. Activate the `local` Spring profile for Swagger; production disables it by default and requires the `prod` profile.
+This implementation is not production complete. Object ownership checks belong in host business modules; first `ROLE_SUPER_ADMIN` creation is available through the explicit one-time environment bootstrap and still requires controlled operator execution. Authentication metrics export, a reliable transactional mail outbox, and PostgreSQL integration tests remain. Request trace IDs and audit context are implemented. The repository includes an `.http` request collection; refresh concurrency, lockout behavior, RBAC rules and migrations still need PostgreSQL integration coverage. Activate the `local` Spring profile for Swagger; production disables it by default and requires the `prod` profile.
 
 The Spring Security CSRF filter remains disabled for this stateless chain; Web refresh/logout perform explicit double-submit validation. Keep any cookie-authenticated mutation behind this validation or migrate to Spring Security CSRF support. `ROLE_USER` and the role catalog are seeded by Flyway. `.env.example` sets `AUTH_COOKIE_SECURE=false` for local HTTP only; use true behind HTTPS in production.
 

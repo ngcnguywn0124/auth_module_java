@@ -1,6 +1,7 @@
 package com.base.demo_auth_module.modules.session.service.impl;
 
 import com.base.demo_auth_module.modules.session.service.SessionWorkflow;
+import com.base.demo_auth_module.modules.session.service.UserAgentDisplayNameService;
 import com.base.demo_auth_module.config.JwtProperties;
 
 import com.base.demo_auth_module.modules.session.entity.AuthSession;
@@ -16,26 +17,29 @@ import org.springframework.transaction.annotation.Transactional;
 import java.net.InetAddress;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.UUID;
 
 @Service
 public class SessionWorkflowImpl implements SessionWorkflow {
     private final AuthSessionRepository sessions;
     private final RefreshTokenRepository tokens;
     private final JwtProperties jwtProperties;
+    private final UserAgentDisplayNameService userAgentDisplayNameService;
 
     public SessionWorkflowImpl(AuthSessionRepository sessions, RefreshTokenRepository tokens,
-                               JwtProperties jwtProperties) {
+                               JwtProperties jwtProperties,
+                               UserAgentDisplayNameService userAgentDisplayNameService) {
         this.sessions = sessions;
         this.tokens = tokens;
         this.jwtProperties = jwtProperties;
+        this.userAgentDisplayNameService = userAgentDisplayNameService;
     }
 
     @Transactional
-    public SessionCredentials create(User user, String deviceType, String sessionName,
+    public SessionCredentials create(User user, String deviceType,
                                      InetAddress remoteAddress, String userAgent) {
         Instant now = Instant.now();
-        AuthSession session = sessions.save(new AuthSession(user, truncate(sessionName, 150), null,
+        String friendlyName = userAgentDisplayNameService.displayName(userAgent);
+        AuthSession session = sessions.save(new AuthSession(user, friendlyName, null,
                 normalizeDeviceType(deviceType), remoteAddress, truncate(userAgent, 2000), now,
                 now.plus(30, ChronoUnit.DAYS)));
         String raw = TokenSecrets.generate();
