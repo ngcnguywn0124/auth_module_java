@@ -11,6 +11,8 @@ import com.base.demo_auth_module.modules.session.service.SessionWorkflow;
 import com.base.demo_auth_module.modules.user.entity.User;
 import com.base.demo_auth_module.common.util.TokenSecrets;
 import com.base.demo_auth_module.modules.user.repository.UserRepository;
+import com.base.demo_auth_module.common.exception.AppException;
+import com.base.demo_auth_module.common.exception.ErrorCode;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -44,7 +46,7 @@ public class PasswordResetWorkflowImpl implements PasswordResetWorkflow {
         Instant now = Instant.now();
         verifications.invalidateOpen(user.getId(), "PASSWORD_RESET", now);
         String raw = TokenSecrets.generate();
-        verifications.save(new UserVerification(user, "PASSWORD_RESET", "LINK",
+        verifications.save(new UserVerification(user, "PASSWORD_RESET", "LINK", user.getEmail(),
                 TokenSecrets.sha256(raw), (short) 5, now, now.plus(30, ChronoUnit.MINUTES)));
         return new ResetRequest(user.getEmail(), raw);
     }
@@ -59,7 +61,7 @@ public class PasswordResetWorkflowImpl implements PasswordResetWorkflow {
         UserVerification verification = verifications.findForUpdate(digest, "PASSWORD_RESET")
                 .orElseThrow(PasswordResetWorkflowImpl::invalidToken);
         Instant now = Instant.now();
-        if (verification.getUsedAt() != null || !verification.getExpiresAt().isAfter(now)
+        if (verification.getUsedAt() != null || verification.getRevokedAt() != null || !verification.getExpiresAt().isAfter(now)
                 || verification.getAttempts() >= verification.getMaxAttempts()) {
             throw invalidToken();
         }
@@ -72,8 +74,8 @@ public class PasswordResetWorkflowImpl implements PasswordResetWorkflow {
                 java.util.Map.of(), now));
     }
 
-    private static org.springframework.security.authentication.BadCredentialsException invalidToken() {
-        return new org.springframework.security.authentication.BadCredentialsException("Invalid or expired reset token");
+    private static AppException invalidToken() {
+        return new AppException(ErrorCode.VERIFICATION_CODE_INVALID);
     }
 
 }

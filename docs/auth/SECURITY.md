@@ -1,7 +1,7 @@
 # Security operations and known boundaries
 
 - Access tokens are RS256 and validated for signature, algorithm, issuer, audience, expiry, `kid`, subject UUID, `jti`, and session ID. The active private key is required at startup; previous public verification keys are optional for overlap.
-- Refresh tokens are 256-bit random opaque values. Only SHA-256 digests are stored. Database row locking serializes rotation per session. Reuse revokes the session/family and writes an audit record.
+- Refresh tokens are 256-bit random opaque values. Only SHA-256 digests are stored. Database row locking serializes rotation per session. The schema defines one session as one token family; reuse revokes that session and writes an audit record.
 - Password hashes use Argon2id. Password reset tokens are random, one-time, digest-only, expire after 30 minutes, and reset revokes all sessions. Password change re-authenticates and revokes all sessions except the current one.
 - Login failure counters and rate-limit buckets are persisted. Rate-limit identity values are HMACed with a dedicated `RATE_LIMIT_HMAC_KEY`; every node must use the same stable pepper. Keep it separate from signing keys and preserve it during JWT key rotation.
 - Web refresh/logout validate a double-submit CSRF token. Do not add cookie-authenticated state changes without the same protection.

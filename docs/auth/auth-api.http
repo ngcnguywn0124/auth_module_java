@@ -13,6 +13,12 @@ Content-Type: application/json
 
 {"token":"TOKEN_FROM_EMAIL"}
 
+### Resend verification (generic response)
+POST {{baseUrl}}/api/v1/auth/resend-verification
+Content-Type: application/json
+
+{"email":"person@example.test"}
+
 ### Web login (refresh cookie + CSRF response)
 POST {{baseUrl}}/api/v1/auth/login
 Content-Type: application/json
@@ -29,6 +35,33 @@ Content-Type: application/json
 GET {{baseUrl}}/api/v1/auth/me
 Authorization: Bearer {{accessToken}}
 
+### Web refresh (send auth_refresh and auth_csrf cookies; copy auth_csrf to header)
+POST {{baseUrl}}/api/v1/auth/refresh
+X-CSRF-Token: replace-with-auth-csrf-cookie
+
+### Mobile refresh
+POST {{baseUrl}}/api/v1/auth/mobile/refresh
+Content-Type: application/json
+
+{"refreshToken":"MOBILE_REFRESH_TOKEN"}
+
+### Web logout (send auth cookies and matching CSRF header)
+POST {{baseUrl}}/api/v1/auth/logout
+X-CSRF-Token: replace-with-auth-csrf-cookie
+
+### Mobile logout
+POST {{baseUrl}}/api/v1/auth/mobile/logout
+Content-Type: application/json
+
+{"refreshToken":"MOBILE_REFRESH_TOKEN"}
+
+### Change password
+POST {{baseUrl}}/api/v1/auth/change-password
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"currentPassword":"current-long-passphrase","newPassword":"new-unique-long-passphrase"}
+
 ### Forgot password (generic response)
 POST {{baseUrl}}/api/v1/auth/forgot-password
 Content-Type: application/json
@@ -43,4 +76,12 @@ Content-Type: application/json
 
 ### List sessions
 GET {{baseUrl}}/api/v1/auth/sessions
+Authorization: Bearer {{accessToken}}
+
+### Revoke all own sessions
+DELETE {{baseUrl}}/api/v1/auth/sessions
+Authorization: Bearer {{accessToken}}
+
+### Read role catalog (requires role:read)
+GET {{baseUrl}}/api/v1/roles
 Authorization: Bearer {{accessToken}}

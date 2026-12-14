@@ -41,8 +41,9 @@ public class RoleAdministrationServiceImpl implements RoleAdministrationService 
                                       String description, List<String> permissionCodes) {
         List<String> codes = validatePermissions(actor, permissionCodes);
         if (roles.existsByCode(code)) throw new AppException(ErrorCode.ROLE_ALREADY_EXISTS);
-        Role role = roles.saveAndFlush(new Role(code, name.trim(), description));
-        replacePermissions(role.getId(), codes);
+        Role role = new Role(code, name.trim(), description);
+        setPermissions(role, codes);
+        role = roles.saveAndFlush(role);
         audit(actor, "RBAC_ROLE_CREATED", role, codes);
         return RoleResponse.from(role);
     }
@@ -57,7 +58,7 @@ public class RoleAdministrationServiceImpl implements RoleAdministrationService 
         protectPrivilegedAssignments(actor, roleId);
         List<String> codes = validatePermissions(actor, permissionCodes);
         role.updateDetails(name.trim(), description);
-        replacePermissions(roleId, codes);
+        setPermissions(role, codes);
         audit(actor, "RBAC_ROLE_UPDATED", role, codes);
         return RoleResponse.from(role);
     }
@@ -87,16 +88,9 @@ public class RoleAdministrationServiceImpl implements RoleAdministrationService 
         return codes;
     }
 
-    private void replacePermissions(UUID roleId, List<String> codes) {
-        jdbc.update("DELETE FROM role_permissions WHERE role_id = ?", roleId);
-        if (!codes.isEmpty()) {
-            jdbc.batchUpdate("INSERT INTO role_permissions (role_id, permission_id, assigned_at) "
-                            + "SELECT ?, p.id, CURRENT_TIMESTAMP FROM permissions p WHERE p.code = ?",
-                    codes, 100, (statement, code) -> {
-                        statement.setObject(1, roleId);
-                        statement.setString(2, code);
-                    });
-        }
+    private void setPermissions(Role role, List<String> codes) {
+        role.getPermissions().clear();
+        if (!codes.isEmpty()) role.getPermissions().addAll(permissions.findByCodeIn(codes));
     }
 
     private void protectPrivilegedAssignments(CustomUserPrincipal actor, UUID roleId) {

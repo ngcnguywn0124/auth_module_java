@@ -11,6 +11,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -30,6 +31,13 @@ public class Role {
     private String description;
     @Column(name = "is_system", nullable = false)
     private boolean system;
+
+    @Column(name = "level", nullable = false)
+    private int level;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private long version;
 
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(name = "role_permissions",

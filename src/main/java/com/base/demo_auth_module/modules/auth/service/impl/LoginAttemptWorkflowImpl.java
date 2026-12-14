@@ -30,9 +30,11 @@ public class LoginAttemptWorkflowImpl implements LoginAttemptWorkflow {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordBadCredentials(String email) {
+        Instant now = Instant.now();
+        auditLogs.save(new AuditLog(null, email, "AUTH_LOGIN_FAILED", "ACCOUNT", null,
+                "Login failed", Map.of(), now));
         users.findByEmailForUpdate(email).ifPresent(user -> {
             if (!"ACTIVE".equals(user.getStatus())) return;
-            Instant now = Instant.now();
             boolean locked = user.recordFailedLogin(now, properties.getMaxFailedLoginAttempts(),
                     now.plus(properties.getAccountLockDurationMinutes(), ChronoUnit.MINUTES));
             if (locked) {

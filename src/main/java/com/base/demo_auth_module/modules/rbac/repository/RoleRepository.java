@@ -25,4 +25,8 @@ public interface RoleRepository extends JpaRepository<Role, UUID> {
     @EntityGraph(attributePaths = "permissions")
     @Query("select distinct r from Role r order by r.code")
     List<Role> findAllWithPermissions();
+
+    @EntityGraph(attributePaths = "permissions")
+    @Query("select distinct r from Role r where r.id = :id")
+    Optional<Role> findByIdWithPermissions(@Param("id") UUID id);
 }

@@ -35,7 +35,7 @@ public class JwtProperties {
 
     @NotNull
     @DurationMin(nanos = 1)
-    private Duration accessTokenExpiration = Duration.ofMinutes(15);
+    private Duration accessTokenExpiration = Duration.ofMinutes(10);
 
     @NotNull
     @DurationMin(nanos = 1)

@@ -14,21 +14,21 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface UserRepository extends JpaRepository<User, UUID> {
-    boolean existsByEmailIgnoreCase(String email);
+    boolean existsByEmailIgnoreCaseAndDeletedAtIsNull(String email);
 
     @EntityGraph(attributePaths = {"roles", "roles.permissions"})
-    @Query("select distinct u from User u where lower(u.email) = lower(:email)")
+    @Query("select distinct u from User u where lower(u.email) = lower(:email) and u.deletedAt is null")
     Optional<User> findByEmailWithRolesAndPermissions(@Param("email") String email);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select u from User u where lower(u.email) = lower(:email)")
+    @Query("select u from User u where lower(u.email) = lower(:email) and u.deletedAt is null")
     Optional<User> findByEmailForUpdate(@Param("email") String email);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select u from User u where u.id = :id")
+    @Query("select u from User u where u.id = :id and u.deletedAt is null")
     Optional<User> findByIdForUpdate(@Param("id") UUID id);
 
     @EntityGraph(attributePaths = {"roles", "roles.permissions"})
-    @Query("select distinct u from User u where u.id = :id")
+    @Query("select distinct u from User u where u.id = :id and u.deletedAt is null")
     Optional<User> findByIdWithRolesAndPermissions(@Param("id") UUID id);
 }

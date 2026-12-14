@@ -9,6 +9,7 @@ import java.util.UUID;
 
 public interface RbacService {
     List<RoleResponse> roles();
+    RoleResponse role(UUID roleId);
     List<PermissionResponse> permissions();
     List<RoleResponse> userRoles(UUID userId);
     void assign(CustomUserPrincipal actor, UUID userId, UUID roleId);

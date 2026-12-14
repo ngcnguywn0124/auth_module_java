@@ -2,17 +2,69 @@
 
 ## Required production settings
 
+Activate the `prod` Spring profile. `application-prod.properties` deliberately requires explicit database, JWT issuer/audience/key, CORS, and SMTP values. OpenAPI stays disabled in production. Use the `local` profile for local Swagger UI.
+
 - Terminate public traffic at HTTPS. Set `AUTH_COOKIE_SECURE=true` and use same-site frontend/API origins where practical.
 - Configure `app.cors.allowed-origins` to exact trusted origins. Do not use wildcard origins with credentials.
 - Set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` from a secret manager. Use a least-privilege application role; grant extension creation only to a migration role where required.
 - Supply the RS256 private key through a KMS/secret manager or protected external key file. Never bake it into an image or commit it. Supply the matching public PEM, stable `JWT_KEY_ID`, issuer and audience.
 - Supply a separate stable random `RATE_LIMIT_HMAC_KEY` (at least 32 characters) to all application instances. Keep it stable across JWT signing-key rotation.
 - Set `MAIL_ENABLED=true` and configure authenticated TLS mail delivery. The current bounded async sender is not a durable outbox: monitor delivery and provide an operational resend path.
+- Keep `AUTH_COOKIE_SECURE=true` in production. The `prod` profile sets secure cookies and disables Swagger; the `local` profile is only for development.
 - Review rate-limit properties against expected NAT/client traffic and capacity. Rate limiting is PostgreSQL-backed and all application instances must use the same HMAC pepper so identifiers agree.
 
 ## Database migrations
 
 `V1__init_auth_schema.sql` is only for a new, empty auth database. Do not run it against an existing business database without comparing every table, extension, constraint, and seed row. `baseline-on-migrate=false` is intentional. Use Flyway from the application startup or a controlled deployment job after review. Never edit applied migrations; add a new forward-only version.
+
+## First Super Admin bootstrap
+
+The role catalog intentionally does not create a privileged user. Bootstrap the first Super Admin only after the application schema and role seeds have been applied, and after the intended account has completed email verification. Run this once from an authorized operator connection. Do not expose bootstrap as a public or ordinary admin API.
+
+Example for `psql` (replace the two values with the verified account email and the operator's accountable email):
+
+```sql
+BEGIN;
+SET LOCAL app.bootstrap_email = 'owner@example.com';
+SET LOCAL app.bootstrap_operator = 'operator@example.com';
+
+DO $$
+DECLARE
+    target_user_id UUID;
+    super_admin_role_id UUID;
+BEGIN
+    SELECT id INTO STRICT target_user_id
+    FROM users
+    WHERE email = current_setting('app.bootstrap_email')::CITEXT
+      AND status = 'ACTIVE'
+      AND email_verified_at IS NOT NULL
+      AND deleted_at IS NULL
+    FOR UPDATE;
+
+    SELECT id INTO STRICT super_admin_role_id
+    FROM roles
+    WHERE code = 'ROLE_SUPER_ADMIN' AND is_system = TRUE;
+
+    IF EXISTS (SELECT 1 FROM user_roles WHERE role_id = super_admin_role_id) THEN
+        RAISE EXCEPTION 'A Super Admin is already assigned';
+    END IF;
+
+    INSERT INTO user_roles (user_id, role_id, assigned_by, assigned_at)
+    VALUES (target_user_id, super_admin_role_id, NULL, CURRENT_TIMESTAMP);
+
+    INSERT INTO audit_logs (actor_email, action, target_type, target_id, description, metadata)
+    VALUES (
+        current_setting('app.bootstrap_operator')::CITEXT,
+        'RBAC_SUPER_ADMIN_BOOTSTRAPPED', 'USER', target_user_id::TEXT,
+        'Initial Super Admin assigned through controlled deployment bootstrap',
+        jsonb_build_object('roleCode', 'ROLE_SUPER_ADMIN', 'method', 'operator_sql')
+    );
+END $$;
+
+COMMIT;
+```
+
+The transaction fails if the user is missing, inactive, unverified, soft-deleted, the role is absent, or a Super Admin already exists. Verify the inserted role and audit row before enabling ordinary role-management operations. Store the execution record in the deployment change log; do not store credentials or tokens there.
 
 ## Reverse proxy and cookies
 

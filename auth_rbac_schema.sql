@@ -1,15 +1,13 @@
 -- =============================================================================
--- AUTHENTICATION + RBAC
+-- AUTHENTICATION + RBAC (PostgreSQL 15+)
+-- Flyway runs this in one transaction: no BEGIN/COMMIT here.
+-- Never edit this file after it has been applied to a shared environment.
 -- =============================================================================
 
-BEGIN;
-
--- Extensions ------------------------------------------------------------------
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS citext;
 
--- Common updated_at trigger ---------------------------------------------------
-CREATE OR REPLACE FUNCTION set_updated_at()
+CREATE FUNCTION set_updated_at()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
@@ -19,97 +17,64 @@ BEGIN
 END;
 $$;
 
--- =============================================================================
--- 1. USERS
--- =============================================================================
-
-CREATE TABLE IF NOT EXISTS users (
-    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-
-    -- citext makes uniqueness and comparisons case-insensitive.
-    email               CITEXT NOT NULL,
-    password_hash       VARCHAR(255),
-
-    full_name           VARCHAR(150) NOT NULL,
-    phone_number        VARCHAR(30),
-    avatar_url          TEXT,
-
-    status              VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION',
-    email_verified_at   TIMESTAMPTZ,
-    phone_verified_at   TIMESTAMPTZ,
-
+-- 1. USERS --------------------------------------------------------------------
+CREATE TABLE users (
+    id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email                 CITEXT NOT NULL,
+    password_hash         VARCHAR(255),              -- NULL for social-only accounts
+    full_name             VARCHAR(150) NOT NULL,
+    phone_number          VARCHAR(16),               -- E.164
+    avatar_url            TEXT,
+    status                VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION',
+    email_verified_at     TIMESTAMPTZ,
+    phone_verified_at     TIMESTAMPTZ,
     failed_login_attempts INTEGER NOT NULL DEFAULT 0,
-    locked_until        TIMESTAMPTZ,
+    locked_until          TIMESTAMPTZ,               -- temporary brute-force lock
+    terms_accepted_at     TIMESTAMPTZ,
+    terms_version         VARCHAR(50),
+    last_login_at         TIMESTAMPTZ,
+    last_seen_at          TIMESTAMPTZ,
+    password_changed_at   TIMESTAMPTZ,
+    deleted_at            TIMESTAMPTZ,               -- soft delete
+    version               BIGINT NOT NULL DEFAULT 0, -- JPA @Version
+    created_by            UUID,
+    updated_by            UUID,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    terms_accepted_at   TIMESTAMPTZ,
-    terms_version       VARCHAR(50),
-
-    last_login_at       TIMESTAMPTZ,
-    last_seen_at        TIMESTAMPTZ,
-
-    password_changed_at TIMESTAMPTZ,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    CONSTRAINT uq_users_email UNIQUE (email),
-    CONSTRAINT chk_users_status
-        CHECK (status IN (
-            'PENDING_VERIFICATION',
-            'ACTIVE',
-            'INACTIVE',
-            'LOCKED',
-            'BANNED',
-            'DELETED'
-        )),
-    CONSTRAINT chk_users_failed_login_attempts
-        CHECK (failed_login_attempts >= 0),
-    CONSTRAINT chk_users_terms_pair
-        CHECK (
-            (terms_accepted_at IS NULL AND terms_version IS NULL)
-            OR
-            (terms_accepted_at IS NOT NULL AND terms_version IS NOT NULL)
-        )
+    CONSTRAINT chk_users_email CHECK (length(email) <= 254 AND email ~ '^[^@\s]+@[^@\s]+$'),
+    CONSTRAINT chk_users_phone CHECK (phone_number ~ '^\+[1-9][0-9]{6,14}$'),
+    CONSTRAINT chk_users_status CHECK (status IN
+        ('PENDING_VERIFICATION', 'ACTIVE', 'INACTIVE', 'LOCKED', 'BANNED', 'DELETED')),
+    CONSTRAINT chk_users_deleted CHECK ((status = 'DELETED') = (deleted_at IS NOT NULL)),
+    CONSTRAINT chk_users_failed_login_attempts CHECK (failed_login_attempts >= 0),
+    CONSTRAINT chk_users_terms_pair CHECK ((terms_accepted_at IS NULL) = (terms_version IS NULL))
 );
 
-DROP TRIGGER IF EXISTS trg_users_updated_at ON users;
-CREATE TRIGGER trg_users_updated_at
-    BEFORE UPDATE ON users
-    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+-- A soft-deleted account does not block re-registration.
+CREATE UNIQUE INDEX uq_users_email_alive ON users (email) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX uq_users_phone_verified ON users (phone_number)
+    WHERE phone_verified_at IS NOT NULL AND deleted_at IS NULL;
+CREATE INDEX idx_users_status_created ON users (status, created_at DESC);
+CREATE INDEX idx_users_created_at ON users (created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_users_status
-    ON users (status);
-
-CREATE INDEX IF NOT EXISTS idx_users_locked_until
-    ON users (locked_until)
-    WHERE locked_until IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_users_created_at
-    ON users (created_at DESC);
-
--- =============================================================================
--- 2. RBAC: ROLES, PERMISSIONS AND ASSIGNMENTS
--- =============================================================================
-
-CREATE TABLE IF NOT EXISTS roles (
+-- 2. RBAC ---------------------------------------------------------------------
+CREATE TABLE roles (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     code        VARCHAR(80) NOT NULL,
     name        VARCHAR(100) NOT NULL,
     description VARCHAR(255),
+    level       INTEGER NOT NULL DEFAULT 0,
     is_system   BOOLEAN NOT NULL DEFAULT FALSE,
+    version     BIGINT NOT NULL DEFAULT 0,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
     CONSTRAINT uq_roles_code UNIQUE (code),
-    CONSTRAINT chk_roles_code_format
-        CHECK (code ~ '^[A-Z][A-Z0-9_]*$')
+    CONSTRAINT chk_roles_code_format CHECK (code ~ '^ROLE_[A-Z0-9_]+$'),
+    CONSTRAINT chk_roles_level CHECK (level BETWEEN 0 AND 100)
 );
 
-DROP TRIGGER IF EXISTS trg_roles_updated_at ON roles;
-CREATE TRIGGER trg_roles_updated_at
-    BEFORE UPDATE ON roles
-    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
-CREATE TABLE IF NOT EXISTS permissions (
+CREATE TABLE permissions (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     code        VARCHAR(120) NOT NULL,
     resource    VARCHAR(80) NOT NULL,
@@ -117,329 +82,221 @@ CREATE TABLE IF NOT EXISTS permissions (
     description VARCHAR(255),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
     CONSTRAINT uq_permissions_code UNIQUE (code),
     CONSTRAINT uq_permissions_resource_action UNIQUE (resource, action),
-    CONSTRAINT chk_permissions_code_format
-        CHECK (code ~ '^[a-z][a-z0-9_.:-]*$')
+    CONSTRAINT chk_permissions_code_format CHECK (code = resource || ':' || action
+        AND code ~ '^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$')
 );
 
-DROP TRIGGER IF EXISTS trg_permissions_updated_at ON permissions;
-CREATE TRIGGER trg_permissions_updated_at
-    BEFORE UPDATE ON permissions
-    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
-CREATE TABLE IF NOT EXISTS user_roles (
+CREATE TABLE user_roles (
     user_id     UUID NOT NULL,
     role_id     UUID NOT NULL,
     assigned_by UUID,
     assigned_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
     PRIMARY KEY (user_id, role_id),
-    CONSTRAINT fk_user_roles_user
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT fk_user_roles_role
-        FOREIGN KEY (role_id) REFERENCES roles (id) ON DELETE RESTRICT,
-    CONSTRAINT fk_user_roles_assigned_by
-        FOREIGN KEY (assigned_by) REFERENCES users (id) ON DELETE SET NULL
+    CONSTRAINT fk_user_roles_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_user_roles_role FOREIGN KEY (role_id) REFERENCES roles (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_user_roles_assigned_by FOREIGN KEY (assigned_by) REFERENCES users (id) ON DELETE SET NULL
 );
+CREATE INDEX idx_user_roles_role_id ON user_roles (role_id);
+CREATE INDEX idx_user_roles_assigned_by ON user_roles (assigned_by) WHERE assigned_by IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS role_permissions (
+CREATE TABLE role_permissions (
     role_id       UUID NOT NULL,
     permission_id UUID NOT NULL,
     assigned_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
     PRIMARY KEY (role_id, permission_id),
-    CONSTRAINT fk_role_permissions_role
-        FOREIGN KEY (role_id) REFERENCES roles (id) ON DELETE CASCADE,
-    CONSTRAINT fk_role_permissions_permission
-        FOREIGN KEY (permission_id) REFERENCES permissions (id) ON DELETE CASCADE
+    CONSTRAINT fk_role_permissions_role FOREIGN KEY (role_id) REFERENCES roles (id) ON DELETE CASCADE,
+    CONSTRAINT fk_role_permissions_permission FOREIGN KEY (permission_id) REFERENCES permissions (id) ON DELETE CASCADE
 );
+CREATE INDEX idx_role_permissions_permission_id ON role_permissions (permission_id);
 
--- PKs already index the leading columns user_id and role_id respectively.
--- Add reverse-direction indexes for joins and lookup by role/permission.
-CREATE INDEX IF NOT EXISTS idx_user_roles_role_id
-    ON user_roles (role_id);
-
-CREATE INDEX IF NOT EXISTS idx_role_permissions_permission_id
-    ON role_permissions (permission_id);
-
-CREATE INDEX IF NOT EXISTS idx_permissions_resource
-    ON permissions (resource);
-
--- =============================================================================
--- 3. AUTH SESSIONS
--- One row represents one authenticated device/browser session.
--- =============================================================================
-
-CREATE TABLE IF NOT EXISTS auth_sessions (
+-- 3. SESSIONS (one row per login on a device; it is also the token family) -----
+CREATE TABLE auth_sessions (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id             UUID NOT NULL,
-
     session_name        VARCHAR(150),
     device_id           VARCHAR(255),
     device_type         VARCHAR(30),
     ip_address          INET,
     user_agent          TEXT,
-
     created_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_used_at        TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     absolute_expires_at TIMESTAMPTZ NOT NULL,
-
     revoked_at          TIMESTAMPTZ,
     revoke_reason       VARCHAR(100),
-
-    CONSTRAINT fk_auth_sessions_user
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT chk_auth_sessions_expiry
-        CHECK (absolute_expires_at > created_at),
-    CONSTRAINT chk_auth_sessions_device_type
-        CHECK (
-            device_type IS NULL
-            OR device_type IN ('WEB', 'IOS', 'ANDROID', 'DESKTOP', 'OTHER')
-        ),
-    CONSTRAINT chk_auth_sessions_revocation_pair
-        CHECK (
-            (revoked_at IS NULL AND revoke_reason IS NULL)
-            OR revoked_at IS NOT NULL
-        )
+    CONSTRAINT fk_auth_sessions_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT chk_auth_sessions_expiry CHECK (absolute_expires_at > created_at),
+    CONSTRAINT chk_auth_sessions_device_type CHECK (device_type IN ('WEB', 'IOS', 'ANDROID', 'DESKTOP', 'OTHER')),
+    CONSTRAINT chk_auth_sessions_revocation_pair CHECK ((revoked_at IS NULL) = (revoke_reason IS NULL))
 );
+CREATE INDEX idx_auth_sessions_user ON auth_sessions (user_id, last_used_at DESC);
+CREATE INDEX idx_auth_sessions_expiry ON auth_sessions (absolute_expires_at);
 
-CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_active
-    ON auth_sessions (user_id, last_used_at DESC)
-    WHERE revoked_at IS NULL;
-
-CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry
-    ON auth_sessions (absolute_expires_at);
-
--- =============================================================================
--- 4. REFRESH TOKENS
--- Keep every rotated token row to support reuse detection and token-family
--- revocation. Never store the raw refresh token.
--- =============================================================================
-
-CREATE TABLE IF NOT EXISTS refresh_tokens (
-    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    session_id          UUID NOT NULL,
-
-    token_hash          CHAR(64) NOT NULL,
-    family_id           UUID NOT NULL,
-
-    issued_at           TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at          TIMESTAMPTZ NOT NULL,
-    consumed_at         TIMESTAMPTZ,
-    revoked_at          TIMESTAMPTZ,
-
-    replaced_by_id      UUID,
-
+-- 4. REFRESH TOKENS (store SHA-256 only; keep rotated rows for reuse detection)
+CREATE TABLE refresh_tokens (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id     UUID NOT NULL,
+    token_hash     VARCHAR(64) NOT NULL,
+    issued_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at     TIMESTAMPTZ NOT NULL,
+    consumed_at    TIMESTAMPTZ,
+    revoked_at     TIMESTAMPTZ,
+    replaced_by_id UUID,
     CONSTRAINT uq_refresh_tokens_hash UNIQUE (token_hash),
-    CONSTRAINT fk_refresh_tokens_session
-        FOREIGN KEY (session_id) REFERENCES auth_sessions (id) ON DELETE CASCADE,
-    CONSTRAINT fk_refresh_tokens_replaced_by
-        FOREIGN KEY (replaced_by_id) REFERENCES refresh_tokens (id) ON DELETE SET NULL,
-    CONSTRAINT chk_refresh_tokens_hash
-        CHECK (token_hash ~ '^[0-9a-fA-F]{64}$'),
-    CONSTRAINT chk_refresh_tokens_expiry
-        CHECK (expires_at > issued_at),
-    CONSTRAINT chk_refresh_tokens_replacement
-        CHECK (replaced_by_id IS NULL OR consumed_at IS NOT NULL)
+    CONSTRAINT uq_refresh_tokens_id_session UNIQUE (id, session_id),
+    CONSTRAINT uq_refresh_tokens_replaced_by UNIQUE (replaced_by_id),
+    CONSTRAINT fk_refresh_tokens_session FOREIGN KEY (session_id) REFERENCES auth_sessions (id) ON DELETE CASCADE,
+    -- the replacement must belong to the same session
+    CONSTRAINT fk_refresh_tokens_replaced_by FOREIGN KEY (replaced_by_id, session_id)
+        REFERENCES refresh_tokens (id, session_id) ON DELETE SET NULL (replaced_by_id),
+    CONSTRAINT chk_refresh_tokens_hash CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT chk_refresh_tokens_expiry CHECK (expires_at > issued_at),
+    CONSTRAINT chk_refresh_tokens_replacement CHECK (replaced_by_id IS NULL
+        OR (consumed_at IS NOT NULL AND replaced_by_id <> id))
 );
-
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_session
-    ON refresh_tokens (session_id);
-
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family
-    ON refresh_tokens (family_id);
-
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expiry
-    ON refresh_tokens (expires_at);
-
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_active_session
-    ON refresh_tokens (session_id, expires_at)
+CREATE INDEX idx_refresh_tokens_session ON refresh_tokens (session_id);
+CREATE INDEX idx_refresh_tokens_expiry ON refresh_tokens (expires_at);
+CREATE UNIQUE INDEX uq_refresh_tokens_one_active ON refresh_tokens (session_id)
     WHERE consumed_at IS NULL AND revoked_at IS NULL;
 
--- =============================================================================
--- 5. EMAIL VERIFICATION / PASSWORD RESET / PHONE VERIFICATION
--- Store only a digest of the one-time secret. Generate a cryptographically
--- random secret in the application and hash it before persistence.
--- =============================================================================
+-- 5. ONE-TIME VERIFICATIONS ---------------------------------------------------
+-- token_hash: LINK = SHA-256 of a 256-bit random token;
+--             OTP  = HMAC-SHA-256 with a server-side secret (short codes are guessable).
+CREATE TABLE user_verifications (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id      UUID NOT NULL,
+    purpose      VARCHAR(30) NOT NULL,
+    method       VARCHAR(20) NOT NULL,
+    destination  VARCHAR(254) NOT NULL,   -- email/phone the secret was sent to
+    token_hash   VARCHAR(64) NOT NULL,
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at   TIMESTAMPTZ NOT NULL,
+    used_at      TIMESTAMPTZ,
+    revoked_at   TIMESTAMPTZ,             -- superseded by a newer request
+    CONSTRAINT fk_user_verifications_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT chk_user_verifications_purpose CHECK (purpose IN
+        ('EMAIL_VERIFY', 'PHONE_VERIFY', 'PASSWORD_RESET', 'EMAIL_CHANGE')),
+    CONSTRAINT chk_user_verifications_method CHECK (method IN ('OTP', 'LINK')),
+    CONSTRAINT chk_user_verifications_attempts CHECK (attempts >= 0 AND max_attempts > 0 AND attempts <= max_attempts),
+    CONSTRAINT chk_user_verifications_expiry CHECK (expires_at > created_at),
+    CONSTRAINT chk_user_verifications_hash CHECK (token_hash ~ '^[0-9a-f]{64}$')
+);
+-- Only LINK secrets are globally unique; two users may receive the same OTP.
+CREATE UNIQUE INDEX uq_user_verifications_link_hash ON user_verifications (token_hash) WHERE method = 'LINK';
+CREATE UNIQUE INDEX uq_user_verifications_one_open ON user_verifications (user_id, purpose)
+    WHERE used_at IS NULL AND revoked_at IS NULL;
+CREATE INDEX idx_user_verifications_user_purpose ON user_verifications (user_id, purpose, created_at DESC);
+CREATE INDEX idx_user_verifications_expiry ON user_verifications (expires_at);
 
-CREATE TABLE IF NOT EXISTS user_verifications (
-    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id             UUID NOT NULL,
-
-    purpose             VARCHAR(30) NOT NULL,
-    method              VARCHAR(20) NOT NULL,
-    token_hash          CHAR(64) NOT NULL,
-
-    attempts            SMALLINT NOT NULL DEFAULT 0,
-    max_attempts        SMALLINT NOT NULL DEFAULT 5,
-
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at          TIMESTAMPTZ NOT NULL,
-    used_at             TIMESTAMPTZ,
-
-    CONSTRAINT uq_user_verifications_token_hash UNIQUE (token_hash),
-    CONSTRAINT fk_user_verifications_user
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT chk_user_verifications_purpose
-        CHECK (purpose IN ('EMAIL_VERIFY', 'PHONE_VERIFY', 'PASSWORD_RESET')),
-    CONSTRAINT chk_user_verifications_method
-        CHECK (method IN ('OTP', 'LINK')),
-    CONSTRAINT chk_user_verifications_attempts
-        CHECK (
-            attempts >= 0
-            AND max_attempts > 0
-            AND attempts <= max_attempts
-        ),
-    CONSTRAINT chk_user_verifications_expiry
-        CHECK (expires_at > created_at),
-    CONSTRAINT chk_user_verifications_hash
-        CHECK (token_hash ~ '^[0-9a-fA-F]{64}$')
+-- 6. SOCIAL IDENTITIES --------------------------------------------------------
+CREATE TABLE user_identities (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id        UUID NOT NULL,
+    provider       VARCHAR(30) NOT NULL,
+    provider_sub   VARCHAR(255) NOT NULL,
+    provider_email CITEXT,
+    email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_user_identities_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT uq_user_identities_provider_subject UNIQUE (provider, provider_sub),
+    CONSTRAINT uq_user_identities_user_provider UNIQUE (user_id, provider),
+    CONSTRAINT chk_user_identities_provider CHECK (provider IN ('GOOGLE', 'APPLE'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_user_verifications_user_purpose
-    ON user_verifications (user_id, purpose, created_at DESC);
+-- 7. MFA ----------------------------------------------------------------------
+CREATE TABLE user_mfa_factors (
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id            UUID NOT NULL,
+    factor_type        VARCHAR(20) NOT NULL DEFAULT 'TOTP',
+    secret_encrypted   TEXT NOT NULL,        -- encrypted by the application (KMS)
+    encryption_key_id  VARCHAR(100) NOT NULL, -- allows key rotation
+    label              VARCHAR(100),
+    is_primary         BOOLEAN NOT NULL DEFAULT FALSE,
+    verified_at        TIMESTAMPTZ,
+    last_used_at       TIMESTAMPTZ,
+    last_used_timestep BIGINT,               -- blocks TOTP replay
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_user_mfa_factors_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT chk_user_mfa_factors_type CHECK (factor_type IN ('TOTP')),
+    CONSTRAINT chk_user_mfa_factors_primary CHECK (NOT is_primary OR verified_at IS NOT NULL)
+);
+CREATE INDEX idx_user_mfa_factors_user ON user_mfa_factors (user_id);
+CREATE UNIQUE INDEX uq_user_mfa_primary_per_user ON user_mfa_factors (user_id) WHERE is_primary;
 
-CREATE INDEX IF NOT EXISTS idx_user_verifications_expiry
-    ON user_verifications (expires_at);
-
--- =============================================================================
--- 6. EXTERNAL / SOCIAL IDENTITIES
--- A user may link multiple providers. Provider subject is the stable provider
--- user ID (e.g. OIDC sub), not the email address.
--- =============================================================================
-
-CREATE TABLE IF NOT EXISTS user_identities (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id         UUID NOT NULL,
-
-    provider        VARCHAR(30) NOT NULL,
-    provider_sub    VARCHAR(255) NOT NULL,
-    provider_email  CITEXT,
-    email_verified  BOOLEAN NOT NULL DEFAULT FALSE,
-
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    CONSTRAINT fk_user_identities_user
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT uq_user_identities_provider_subject
-        UNIQUE (provider, provider_sub),
-    CONSTRAINT chk_user_identities_provider
-        CHECK (provider IN ('GOOGLE', 'APPLE'))
+CREATE TABLE user_mfa_recovery_codes (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    factor_id  UUID NOT NULL,
+    code_hash  VARCHAR(64) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    used_at    TIMESTAMPTZ,
+    CONSTRAINT fk_user_mfa_recovery_codes_factor FOREIGN KEY (factor_id) REFERENCES user_mfa_factors (id) ON DELETE CASCADE,
+    CONSTRAINT uq_user_mfa_recovery_codes_factor_hash UNIQUE (factor_id, code_hash),
+    CONSTRAINT chk_user_mfa_recovery_codes_hash CHECK (code_hash ~ '^[0-9a-f]{64}$')
 );
 
-DROP TRIGGER IF EXISTS trg_user_identities_updated_at ON user_identities;
-CREATE TRIGGER trg_user_identities_updated_at
-    BEFORE UPDATE ON user_identities
-    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
-CREATE INDEX IF NOT EXISTS idx_user_identities_user
-    ON user_identities (user_id);
-
--- =============================================================================
--- 7. MFA / TOTP FACTORS
--- Encrypt secret_encrypted in the application using a KMS-managed key.
--- Do not store a plaintext TOTP secret.
--- =============================================================================
-
-CREATE TABLE IF NOT EXISTS user_mfa_factors (
-    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id             UUID NOT NULL,
-
-    factor_type         VARCHAR(20) NOT NULL DEFAULT 'TOTP',
-    secret_encrypted    TEXT,
-    label               VARCHAR(100),
-    is_primary          BOOLEAN NOT NULL DEFAULT FALSE,
-    verified_at         TIMESTAMPTZ,
-    last_used_at        TIMESTAMPTZ,
-
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    CONSTRAINT fk_user_mfa_factors_user
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT chk_user_mfa_factors_type
-        CHECK (factor_type IN ('TOTP')),
-    CONSTRAINT chk_user_mfa_factors_secret
-        CHECK (secret_encrypted IS NOT NULL)
+-- 8. DATABASE-BACKED RATE LIMITS --------------------------------------------
+-- Store keyed digests only; the application derives identity_hash with HMAC.
+CREATE TABLE auth_rate_limits (
+    bucket            VARCHAR(40) NOT NULL,
+    identity_hash     CHAR(64) NOT NULL,
+    window_started_at TIMESTAMPTZ NOT NULL,
+    attempts          INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (bucket, identity_hash),
+    CONSTRAINT chk_auth_rate_limits_attempts CHECK (attempts >= 0)
 );
+CREATE INDEX idx_auth_rate_limits_window ON auth_rate_limits (window_started_at);
 
-DROP TRIGGER IF EXISTS trg_user_mfa_factors_updated_at ON user_mfa_factors;
-CREATE TRIGGER trg_user_mfa_factors_updated_at
-    BEFORE UPDATE ON user_mfa_factors
-    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
-CREATE INDEX IF NOT EXISTS idx_user_mfa_factors_user
-    ON user_mfa_factors (user_id);
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_user_mfa_primary_per_user
-    ON user_mfa_factors (user_id)
-    WHERE is_primary = TRUE;
-
--- =============================================================================
--- 8. RECOVERY CODES
--- Store only a digest of each one-time recovery code.
--- =============================================================================
-
-CREATE TABLE IF NOT EXISTS user_mfa_recovery_codes (
-    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    factor_id   UUID NOT NULL,
-    code_hash   CHAR(64) NOT NULL,
+-- 9. AUDIT LOGS (append-only; no FK so history survives user removal) ---------
+CREATE TABLE audit_logs (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    actor_id    UUID,
+    actor_email CITEXT,
+    action      VARCHAR(120) NOT NULL,
+    target_type VARCHAR(100),
+    target_id   VARCHAR(255),
+    description TEXT,
+    metadata    JSONB NOT NULL DEFAULT '{}'::JSONB,
+    ip_address  INET,
+    user_agent  TEXT,
+    request_id  VARCHAR(100),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    used_at     TIMESTAMPTZ,
-
-    CONSTRAINT fk_user_mfa_recovery_codes_factor
-        FOREIGN KEY (factor_id) REFERENCES user_mfa_factors (id) ON DELETE CASCADE,
-    CONSTRAINT uq_user_mfa_recovery_codes_hash UNIQUE (code_hash),
-    CONSTRAINT chk_user_mfa_recovery_codes_hash
-        CHECK (code_hash ~ '^[0-9a-fA-F]{64}$')
+    CONSTRAINT chk_audit_logs_metadata_object CHECK (jsonb_typeof(metadata) = 'object')
 );
+CREATE INDEX idx_audit_logs_actor_created ON audit_logs (actor_id, created_at DESC);
+CREATE INDEX idx_audit_logs_action_created ON audit_logs (action, created_at DESC);
+CREATE INDEX idx_audit_logs_target ON audit_logs (target_type, target_id, created_at DESC);
+CREATE INDEX idx_audit_logs_created ON audit_logs (created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_user_mfa_recovery_codes_factor
-    ON user_mfa_recovery_codes (factor_id);
+CREATE FUNCTION reject_audit_log_change()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_logs is append-only';
+END;
+$$;
+CREATE TRIGGER trg_audit_logs_append_only
+    BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_logs
+    FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_log_change();
 
--- =============================================================================
--- 9. AUDIT LOGS
--- Append-only by application policy. Do not store passwords, raw tokens,
--- OTPs, authorization headers, or other secrets in metadata.
--- =============================================================================
+-- updated_at triggers ---------------------------------------------------------
+CREATE TRIGGER trg_users_updated_at BEFORE UPDATE ON users
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER trg_roles_updated_at BEFORE UPDATE ON roles
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER trg_permissions_updated_at BEFORE UPDATE ON permissions
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER trg_user_identities_updated_at BEFORE UPDATE ON user_identities
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER trg_user_mfa_factors_updated_at BEFORE UPDATE ON user_mfa_factors
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
-CREATE TABLE IF NOT EXISTS audit_logs (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    actor_id        UUID,
-    actor_email     CITEXT,
 
-    action          VARCHAR(120) NOT NULL,
-    target_type     VARCHAR(100),
-    target_id       VARCHAR(255),
-    description     TEXT,
-    metadata        JSONB NOT NULL DEFAULT '{}'::JSONB,
-
-    ip_address      INET,
-    user_agent      TEXT,
-    request_id      VARCHAR(100),
-
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    CONSTRAINT fk_audit_logs_actor
-        FOREIGN KEY (actor_id) REFERENCES users (id) ON DELETE SET NULL,
-    CONSTRAINT chk_audit_logs_metadata_object
-        CHECK (jsonb_typeof(metadata) = 'object')
-);
-
-CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_created
-    ON audit_logs (actor_id, created_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created
-    ON audit_logs (action, created_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_audit_logs_target
-    ON audit_logs (target_type, target_id);
-
-CREATE INDEX IF NOT EXISTS idx_audit_logs_created
-    ON audit_logs (created_at DESC);
 
 -- =============================================================================
 -- 10. SEED: CORE ROLES
@@ -462,10 +319,10 @@ VALUES
     ('ROLE_PREMIUM_USER',    'Premium User',         'Standard user with access to premium product features', TRUE),
     ('ROLE_USER',            'User',                 'Standard authenticated user', TRUE),
     ('ROLE_GUEST',           'Guest',                'Unauthenticated or limited-access visitor role', TRUE)
-ON CONFLICT (code) DO UPDATE
-SET name = EXCLUDED.name,
-    description = EXCLUDED.description,
-    is_system = TRUE;
+    ON CONFLICT (code) DO UPDATE
+                              SET name = EXCLUDED.name,
+                              description = EXCLUDED.description,
+                              is_system = TRUE;
 
 -- =============================================================================
 -- 11. SEED: CORE PERMISSIONS
@@ -505,100 +362,100 @@ VALUES
     ('content:publish',   'content',    'publish',  'Publish content'),
     ('ticket:read',       'ticket',     'read',     'Read support tickets'),
     ('ticket:update',     'ticket',     'update',   'Update support tickets')
-ON CONFLICT (code) DO UPDATE
-SET resource = EXCLUDED.resource,
-    action = EXCLUDED.action,
-    description = EXCLUDED.description;
+    ON CONFLICT (code) DO UPDATE
+                              SET resource = EXCLUDED.resource,
+                              action = EXCLUDED.action,
+                              description = EXCLUDED.description;
+
+-- Separate from content:update so moderation can be granted independently.
+INSERT INTO permissions (code, resource, action, description)
+VALUES (
+           'content:moderate', 'content', 'moderate',
+           'Moderate, hide, flag or reject user-generated content'
+       )
+    ON CONFLICT (code) DO UPDATE
+                              SET resource = EXCLUDED.resource,
+                              action = EXCLUDED.action,
+                              description = EXCLUDED.description;
 
 -- ROLE_SUPER_ADMIN: all seeded permissions. Use only for tightly controlled
 -- break-glass administration; protect assignments with strong operational controls.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-CROSS JOIN permissions p
+         CROSS JOIN permissions p
 WHERE r.code = 'ROLE_SUPER_ADMIN'
-ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
 -- ROLE_ADMIN: day-to-day platform administration. Keep infrastructure-level
 -- configuration and super-admin-only actions out of this role.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-JOIN permissions p ON p.code IN (
-    'user:create', 'user:read', 'user:update', 'user:delete',
-    'role:read', 'role:create', 'role:update', 'role:delete',
-    'role:assign', 'permission:read',
-    'session:read', 'session:revoke',
-    'security:manage',
-    'audit_log:read', 'report:read'
-)
+         JOIN permissions p ON p.code IN (
+                                          'user:create', 'user:read', 'user:update', 'user:delete',
+                                          'role:read', 'role:create', 'role:update', 'role:delete',
+                                          'role:assign', 'permission:read',
+                                          'session:read', 'session:revoke',
+                                          'security:manage',
+                                          'audit_log:read', 'report:read'
+    )
 WHERE r.code = 'ROLE_ADMIN'
-ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
 -- ROLE_SYSTEM_OPERATOR: operational monitoring; no business-user administration.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-JOIN permissions p ON p.code IN ('system:monitor')
+         JOIN permissions p ON p.code IN ('system:monitor')
 WHERE r.code = 'ROLE_SYSTEM_OPERATOR'
-ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
 -- ROLE_AUDITOR: read-only audit and reporting.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-JOIN permissions p ON p.code IN ('audit_log:read', 'report:read')
+         JOIN permissions p ON p.code IN ('audit_log:read', 'report:read')
 WHERE r.code = 'ROLE_AUDITOR'
-ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
 -- ROLE_MANAGER: business operations, reports and content workflow.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-JOIN permissions p ON p.code IN (
-    'user:read', 'report:read',
-    'content:read', 'content:create', 'content:update',
-    'ticket:read', 'ticket:update'
-)
+         JOIN permissions p ON p.code IN (
+                                          'user:read', 'report:read',
+                                          'content:read', 'content:create', 'content:update',
+                                          'ticket:read', 'ticket:update'
+    )
 WHERE r.code = 'ROLE_MANAGER'
-ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
--- ROLE_MODERATOR: review and moderate content. The permission is deliberately
--- separate from content:update so moderation can be granted independently.
-INSERT INTO permissions (code, resource, action, description)
-VALUES (
-    'content:moderate', 'content', 'moderate',
-    'Moderate, hide, flag or reject user-generated content'
-)
-ON CONFLICT (code) DO UPDATE
-SET resource = EXCLUDED.resource,
-    action = EXCLUDED.action,
-    description = EXCLUDED.description;
-
+-- ROLE_MODERATOR: review and moderate content.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-JOIN permissions p ON p.code IN ('content:read', 'content:moderate')
+         JOIN permissions p ON p.code IN ('content:read', 'content:moderate')
 WHERE r.code = 'ROLE_MODERATOR'
-ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
 -- ROLE_CONTENT_EDITOR: create and maintain editorial content.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-JOIN permissions p ON p.code IN (
-    'content:read', 'content:create', 'content:update', 'content:publish'
-)
+         JOIN permissions p ON p.code IN (
+                                          'content:read', 'content:create', 'content:update', 'content:publish'
+    )
 WHERE r.code = 'ROLE_CONTENT_EDITOR'
-ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
 -- ROLE_SUPPORT_AGENT: limited customer support access.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-JOIN permissions p ON p.code IN ('user:read', 'ticket:read', 'ticket:update')
+         JOIN permissions p ON p.code IN ('user:read', 'ticket:read', 'ticket:update')
 WHERE r.code = 'ROLE_SUPPORT_AGENT'
-ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
 -- ROLE_PREMIUM_USER and ROLE_USER share baseline self-service permissions.
 -- Premium entitlements should be modeled separately (subscription/entitlement
@@ -606,12 +463,27 @@ ON CONFLICT DO NOTHING;
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-JOIN permissions p ON p.code IN ('profile:read', 'profile:update', 'content:read')
+         JOIN permissions p ON p.code IN ('profile:read', 'profile:update', 'content:read')
 WHERE r.code IN ('ROLE_PREMIUM_USER', 'ROLE_USER')
-ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
 -- ROLE_GUEST is a public/anonymous policy role. Normally it is not assigned to
 -- a persisted user row; public endpoint access is handled by the application.
 
-COMMIT;
 
+-- Role hierarchy: the service layer must only let an actor manage roles whose
+-- level is strictly lower than the actor's own highest level.
+UPDATE roles SET level = CASE code
+    WHEN 'ROLE_SUPER_ADMIN'     THEN 100
+    WHEN 'ROLE_ADMIN'           THEN 80
+    WHEN 'ROLE_SYSTEM_OPERATOR' THEN 60
+    WHEN 'ROLE_AUDITOR'         THEN 60
+    WHEN 'ROLE_MANAGER'         THEN 50
+    WHEN 'ROLE_MODERATOR'       THEN 40
+    WHEN 'ROLE_CONTENT_EDITOR'  THEN 40
+    WHEN 'ROLE_SUPPORT_AGENT'   THEN 30
+    WHEN 'ROLE_PREMIUM_USER'    THEN 10
+    WHEN 'ROLE_USER'            THEN 10
+    ELSE 0
+END
+WHERE is_system;

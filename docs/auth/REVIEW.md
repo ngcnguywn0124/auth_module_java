@@ -1,43 +1,45 @@
-# Auth module: production readiness review
+# Auth module: implementation and production readiness review
 
 ## Current state
 
-The repository is a Java 21 / Spring Boot 4.2 Maven application with PostgreSQL, Hibernate schema validation, Flyway, Spring Security, and a PostgreSQL baseline schema. The reference SQL file is present, and `V1__init_auth_schema.sql` contains the same broad schema and the required eleven role codes. The implementation now includes user/role/permission mappings, registration/verification/login, RS256/JWKS, DB sessions, refresh rotation/reuse handling, own-session APIs, separate Web/Mobile refresh contracts, audit events, and focused JWT/Argon2 tests. Several production controls remain outstanding.
+This is a reusable authentication and RBAC module for general web and native mobile applications. It is not designed as a banking, payment-processing, or regulated financial platform. It uses Java 21, Spring Boot 4.2, PostgreSQL, Flyway, Spring Security, Argon2id, and RS256 JWTs.
 
-There are local uncommitted edits in several configuration and security classes. They were present before this review and are retained.
+The module contains registration and email verification, login lockout, password reset/change, JWT/JWKS, database-backed sessions and opaque rotating refresh tokens, Web cookie and Mobile bearer flows, database-backed rate limiting, session management, role/permission administration, and security audit records. The eleven baseline role codes are seeded by Flyway.
 
-## Changes in this review
+## Work in the latest implementation pass
 
-- Removed a MySQL-only query parameter from the PostgreSQL JDBC URL.
-- Disabled SQL statement logging by default.
-- Disabled automatic Flyway baselining. Existing databases must be inspected and explicitly baselined as a controlled deployment step.
-- Set intended access and refresh-token configuration defaults to ten minutes and seven days.
-- Removed a hardcoded Gmail account and made local mail transport configurable, disabled by default.
-- Bounded Tomcat's max-swallow size rather than allowing an unlimited value.
-- Added minimal user/role/permission and verification mappings, an Argon2id encoder, pending registration, one-time email verification, login, current-user and JWKS endpoints.
-- Replaced the in-progress HS256 token implementation with RS256 including issuer/audience validation, `kid`, `jti`, and optional previous public-key overlap.
-- Added JWT and Argon2-focused tests and setup/API notes in `docs/auth/README.md`.
-- Added persistent session/refresh-token mappings, row-locking refresh rotation, reuse-triggered family/session revocation, session-bound access tokens, Web cookie/CSRF and Mobile body flows, own-session management, and audit entries for session revocation/reuse.
-- Added resend verification, password reset/change with re-authentication and appropriate session revocation, configurable PostgreSQL-backed HMAC-keyed rate limits, failed-login counters/temporary lockout, and scheduled auth-data retention. Added permission-gated RBAC reads, custom role CRUD/permission mapping, user-role assignment, SUPER_ADMIN safeguards, and audit events. Email work runs on a bounded async executor with no token arguments in async error logs.
-
-## Blocking gaps before production
-
-1. **Auth API lifecycle is incomplete.** A reliable transactional mail outbox is absent.
-2. **RBAC administration is incomplete.** Catalog and custom-role APIs are present, but controlled initial SUPER_ADMIN bootstrap and object-level ownership checks are absent.
-3. **Session controls need integration proof.** Refresh row locking/reuse behavior and retention SQL have not been exercised against PostgreSQL.
-4. **Operations remain incomplete.** Structured correlation metrics, Postman collection and PostgreSQL integration/security tests are absent. An `.http` request collection plus deployment/IDE guides are included.
-5. **Migration requires review before use against populated data.** V1 is a clean-baseline schema with PostgreSQL extensions and seed data. Do not apply it blindly to an existing database.
-6. **JWT key overlap is operator-managed.** Configure the previous public key during overlap and remove it after the old access-token lifetime. Private keys must be supplied through protected external configuration.
+- Aligned audit-log identity mapping and repository ID type with the schema's BIGINT identity column.
+- Removed a refresh-token family column that was not part of the schema. A session is the token family, matching the schema's stated design.
+- Changed rotation order to consume and flush the old token before inserting the replacement, preserving the one-active-token-per-session index. The operation remains transactional and links the consumed token to its replacement.
+- Mapped verification revocation state and made replacement requests revoke prior verification/reset records without incorrectly marking them consumed.
+- Added row-level user locking to email verification so resend and verification serialize on the user record.
+- Added user soft-delete/version and role version/level mappings; user lookups now ignore soft-deleted accounts.
+- Added persistence mappings for the existing identity and MFA schema tables. Social sign-in and MFA workflows remain separate optional features.
+- Added role detail read API and made role creation return HTTP 201. Custom role permission changes now update the mapped collection consistently.
+- Added a forward-only V3 migration for persistent rate-limit storage, without modifying existing migration versions.
+- Updated auth setup, API, security, RBAC, IDE and review documentation to match the current API and migration sequence.
+- Fixed `user_verifications.destination` entity/constructor mapping and populated it for registration, resend, and password reset without changing the applied schema.
+- Replaced framework `ResponseStatusException` for rate limiting with `AppException(ErrorCode.RATE_LIMIT_EXCEEDED)`, preserving the API error envelope and HTTP 429.
+- Added a safe request trace filter with response propagation and MDC cleanup; audit records now capture request ID, source IP, and bounded user-agent context, plus login and email-verification events.
+- Added local and production Spring profiles. OpenAPI is disabled by default and enabled only in the local profile; production profile requires explicit database, JWT, CORS, and mail configuration.
+- Added regression tests for verification destination, rate-limit error mapping, and safe trace ID propagation.
 
 ## Verification
 
-`mvnw -DskipTests compile` succeeds. The focused command `mvnw -Dtest=JwtServiceTest,PasswordEncoderTest,LoginAttemptPolicyTest test` succeeds: five unit tests cover JWT signature/claims and key rotation, Argon2 hash/match, and account lock/unlock policy. The full test suite still fails at Spring context startup because the configured local PostgreSQL instance rejects the `postgres` password. Docker is installed but its daemon is unavailable, so PostgreSQL integration verification could not run. `git diff --check` reports no whitespace errors (Git only reports the repository's LF-to-CRLF conversion notices).
+- `mvnw.cmd -o -DskipTests compile`: passed using the repository-local Maven cache.
+- `mvnw.cmd -o -Dtest=JwtServiceTest,PasswordEncoderTest,LoginAttemptPolicyTest,RefreshWorkflowTest test`: passed, 6 tests total.
+- `mvnw.cmd -o -Dtest=UserVerificationTest,GlobalExceptionHandlerTest,TraceIdFilterTest,RefreshWorkflowTest,JwtServiceTest,JwtPropertiesValidationTest,PasswordEncoderTest,LoginAttemptPolicyTest test`: passed, 14 tests total.
+- Full `mvnw.cmd -o test`: 13 tests passed; `DemoAuthModuleApplicationTests.contextLoads` could not initialize Flyway because PostgreSQL rejected the configured `postgres` password (SQLSTATE 28P01). This is an environment/credential blocker, not a passing database validation.
+- PostgreSQL read-only inspection could not authenticate: the server required SCRAM credentials, while no database password was configured in the process environment. No migration or write query was run against that database.
+- The full Spring Boot context and PostgreSQL integration suite were not run. The focused refresh test checks that the old token is consumed before the replacement insert, but it does not replace an integration test against the actual PostgreSQL partial unique index and row locks.
 
-## Recommended implementation order
+## Remaining production work
 
-1. Add PostgreSQL integration tests for migrations, mapping validation, token rotation/reuse and concurrent refresh.
-2. Implement transactional mail delivery.
-3. Establish a controlled initial SUPER_ADMIN bootstrap and add object-level ownership checks.
-4. Add authentication metrics/correlation IDs and a durable transactional mail outbox.
+1. Verify V1/V2/V3 history and Hibernate schema validation using the configured PostgreSQL credentials. Do not edit applied migrations; V3 is additive and safe when the rate-limit table already exists.
+2. Add PostgreSQL integration tests for Flyway, entity mapping, concurrent refresh/reuse, rate-limit upsert, session revocation, and role assignment concurrency.
+3. Execute and verify the documented controlled operator procedure to bootstrap the first `ROLE_SUPER_ADMIN`; the schema intentionally does not create a privileged account.
+4. Add ownership checks in business modules that consume this reusable auth module. This module has no domain objects on which to enforce application-specific ownership or tenant boundaries.
+5. Implement a durable transactional email outbox before deployments that require reliable delivery across process restarts. Current email sending still uses a bounded asynchronous executor and can lose a queued notification on shutdown or saturation.
+6. Export authentication counters through the host application's metrics backend. Request correlation and audit context are now implemented, but metrics are not yet exposed to an operational backend.
 
-No production-readiness claim should be made until these gaps are addressed and verified.
+The current unit-test and compile evidence does not establish production readiness. Deployment should follow the integration and operational checks above, sized for ordinary commercial applications and without adding financial-sector infrastructure that the product does not need.

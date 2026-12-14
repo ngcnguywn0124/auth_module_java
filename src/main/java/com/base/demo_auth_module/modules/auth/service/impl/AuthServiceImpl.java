@@ -2,6 +2,8 @@ package com.base.demo_auth_module.modules.auth.service.impl;
 
 import com.base.demo_auth_module.common.exception.AppException;
 import com.base.demo_auth_module.common.exception.ErrorCode;
+import com.base.demo_auth_module.modules.audit.entity.AuditLog;
+import com.base.demo_auth_module.modules.audit.repository.AuditLogRepository;
 import com.base.demo_auth_module.config.AuthProperties;
 import com.base.demo_auth_module.modules.auth.notification.EmailService;
 import com.base.demo_auth_module.modules.auth.security.AuthUserDetailsService;
@@ -19,16 +21,15 @@ import com.base.demo_auth_module.modules.auth.token.JwtService;
 import com.base.demo_auth_module.modules.session.service.RefreshWorkflow;
 import com.base.demo_auth_module.modules.session.service.SessionWorkflow;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.net.InetAddress;
 import java.time.Duration;
@@ -36,6 +37,7 @@ import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AuthServiceImpl implements AuthService {
     private final RegistrationWorkflow registrationWorkflow;
     private final EmailService emailService;
@@ -50,6 +52,7 @@ public class AuthServiceImpl implements AuthService {
     private final AuthProperties authProperties;
     private final LoginAttemptWorkflow loginAttempts;
     private final PasswordRehashWorkflow passwordRehashWorkflow;
+    private final AuditLogRepository auditLogs;
 
     @Override
     public void register(String email, String password, String fullName, String clientIp) {
@@ -107,6 +110,10 @@ public class AuthServiceImpl implements AuthService {
         passwordRehashWorkflow.rehashIfNeeded(principal.getId(), password);
         SessionWorkflow.SessionCredentials credentials = sessionWorkflow.create(principal.user(),
                 deviceType, deviceName, remoteAddress, userAgent);
+        auditLogs.save(new AuditLog(principal.user(), principal.getUsername(), "AUTH_LOGIN_SUCCESS",
+                "AUTH_SESSION", credentials.session().getId().toString(), "User login succeeded",
+                java.util.Map.of("deviceType", deviceType == null ? "unknown" : deviceType),
+                java.time.Instant.now()));
         return new AuthTokensResponse(jwtService.createAccessToken(principal.user(), credentials.session().getId()),
                 jwtService.getAccessTokenExpiresInSeconds(), credentials.rawRefreshToken(),
                 credentials.session().getId(), account(principal));
@@ -168,15 +175,16 @@ public class AuthServiceImpl implements AuthService {
 
     private void requireAllowed(String bucket, String identity, int limit, Duration window) {
         if (!rateLimits.allow(bucket, identity, limit, window)) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many requests");
+            throw new AppException(ErrorCode.RATE_LIMIT_EXCEEDED);
         }
     }
 
     private void queueEmail(Runnable action) {
         try {
             action.run();
-        } catch (TaskRejectedException ignored) {
-            // Keep enumeration-resistant API responses if the bounded mail queue is full.
+        } catch (TaskRejectedException exception) {
+            // Keep enumeration-resistant API responses, but make dropped mail visible to operators.
+            log.error("Auth email queue is saturated; notification was not queued");
         }
     }
 

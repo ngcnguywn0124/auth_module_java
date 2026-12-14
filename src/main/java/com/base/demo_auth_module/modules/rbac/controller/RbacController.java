@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -45,12 +46,18 @@ public class RbacController {
         return ResponseEntity.ok(ApiResponse.ok(rbacService.roles()));
     }
 
+    @GetMapping("/roles/{roleId}")
+    @PreAuthorize("hasAuthority('role:read')")
+    public ResponseEntity<ApiResponse<RoleResponse>> role(@PathVariable UUID roleId) {
+        return ResponseEntity.ok(ApiResponse.ok(rbacService.role(roleId)));
+    }
+
     @PostMapping("/roles")
     @PreAuthorize("hasAuthority('role:create')")
     public ResponseEntity<ApiResponse<RoleResponse>> createRole(@AuthenticationPrincipal CustomUserPrincipal actor,
                                                          @Valid @RequestBody RoleCreateRequest request) {
-        return ResponseEntity.ok(ApiResponse.ok(roleAdministrationService.create(actor, request.code(), request.name(),
-                request.description(), request.permissionCodes())));
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(roleAdministrationService.create(actor,
+                request.code(), request.name(), request.description(), request.permissionCodes())));
     }
 
     @PatchMapping("/roles/{roleId}")

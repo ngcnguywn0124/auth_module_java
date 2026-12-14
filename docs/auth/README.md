@@ -15,7 +15,7 @@ The implementation is organized by feature under `modules`: `auth` owns registra
 - Email verification is single use, expires after 15 minutes, and activates the account.
 - Login issues a short-lived RS256 access JWT. Claims include `sub`, `iss`, `aud`, `iat`, `exp`, `jti`, `kid`, and authority codes. Verification checks signature, issuer, audience, algorithm and key ID.
 - `/.well-known/jwks.json` publishes the active public key and an optional previous public key for rotation overlap.
-- Login creates a server-side session and a 256-bit opaque refresh token; only its SHA-256 digest is stored. Rotation locks the session/token rows, links token replacements, detects reuse, revokes the family/session, and writes an audit event.
+- Login creates a server-side session and a 256-bit opaque refresh token; only its SHA-256 digest is stored. A session is the token family, as defined by the schema. Rotation locks the session/token rows, links token replacements, detects reuse, revokes that session/family, and writes an audit event.
 - Web login/refresh uses an HttpOnly refresh cookie with a double-submit CSRF token. Mobile login/refresh returns credentials in JSON for native secure storage.
 - Access JWTs include a session ID and are rejected after session revocation, account disablement, idle timeout, or absolute expiry.
 - JWT requests reload the account and authorities from PostgreSQL, so status and permission changes take effect on subsequent requests.
@@ -45,7 +45,8 @@ The implementation is organized by feature under `modules`: `auth` owns registra
 | DELETE | `/api/v1/auth/sessions/{sessionId}` | Bearer token | Revoke one of own sessions |
 | DELETE | `/api/v1/auth/sessions` | Bearer token | Revoke all own sessions |
 | GET | `/api/v1/roles` | `role:read` | List roles and their permissions |
-| POST | `/api/v1/roles` | `role:create` | Create a custom role and assign permissions |
+| GET | `/api/v1/roles/{roleId}` | `role:read` | Read one role and its permissions |
+| POST | `/api/v1/roles` | `role:create` | Create a custom role and assign permissions; returns 201 |
 | PATCH | `/api/v1/roles/{roleId}` | `role:update` | Update a custom role and its permissions |
 | DELETE | `/api/v1/roles/{roleId}` | `role:delete` | Delete an unassigned custom role |
 | GET | `/api/v1/permissions` | `permission:read` | List permission catalog |
@@ -71,7 +72,7 @@ The implementation is organized by feature under `modules`: `auth` owns registra
 6. Swagger UI is at `/swagger-ui.html`.
 7. The public health status is at `/actuator/health`; details remain hidden.
 
-`V1__init_auth_schema.sql` is a clean baseline, not an in-place upgrade. `V2__auth_rate_limits.sql` adds only the rate-limit table/indexes. `baseline-on-migrate` is disabled deliberately; inspect existing databases before applying either migration. Expired verification rows are purged after 30 days and revoked/expired sessions after 90 days; session deletion cascades to refresh tokens. Audit logs are retained and require an explicit retention policy.
+`V1__init_auth_schema.sql` is a clean baseline, not an in-place upgrade. `V2__seed_roles_permissions.sql` seeds the role and permission catalog; `V3__auth_rate_limits.sql` creates persistent rate-limit state if it is not already present. `baseline-on-migrate` is disabled deliberately; inspect existing databases before applying pending migrations. Expired verification rows are purged after 30 days and revoked/expired sessions after 90 days; session deletion cascades to refresh tokens. Audit logs are retained and require an explicit retention policy.
 
 ## Request examples
 
@@ -106,6 +107,37 @@ curl -X POST http://localhost:8080/api/v1/auth/refresh \
 
 Mobile clients use `/api/v1/auth/mobile/login` and store the refresh token with iOS Keychain or Android Keystore-backed secure storage. Send it to `/api/v1/auth/mobile/refresh`; do not use ordinary preferences.
 
+Logout the Web session with its CSRF token; native clients send their current refresh token to the mobile logout endpoint:
+
+```sh
+curl -X POST http://localhost:8080/api/v1/auth/logout \
+  -b cookies.txt -c cookies.txt -H 'X-CSRF-Token: CSRF_TOKEN'
+
+curl -X POST http://localhost:8080/api/v1/auth/mobile/logout \
+  -H 'Content-Type: application/json' -d '{"refreshToken":"MOBILE_REFRESH_TOKEN"}'
+```
+
+List or revoke the signed-in user's sessions with the access token:
+
+```sh
+curl http://localhost:8080/api/v1/auth/sessions -H 'Authorization: Bearer ACCESS_TOKEN'
+curl -X DELETE http://localhost:8080/api/v1/auth/sessions/SESSION_UUID \
+  -H 'Authorization: Bearer ACCESS_TOKEN'
+curl -X DELETE http://localhost:8080/api/v1/auth/sessions \
+  -H 'Authorization: Bearer ACCESS_TOKEN'
+```
+
+Role APIs require the relevant permission in the authenticated principal. For example, create a role with `role:create`, then inspect it with `role:read`:
+
+```sh
+curl -X POST http://localhost:8080/api/v1/roles \
+  -H 'Authorization: Bearer SUPER_ADMIN_ACCESS_TOKEN' -H 'Content-Type: application/json' \
+  -d '{"code":"ROLE_CONTENT_REVIEWER","name":"Content Reviewer","description":"Reviews submitted content","permissionCodes":["content:read","content:moderate"]}'
+
+curl http://localhost:8080/api/v1/roles/ROLE_UUID \
+  -H 'Authorization: Bearer SUPER_ADMIN_ACCESS_TOKEN'
+```
+
 Password reset:
 
 ```sh
@@ -119,7 +151,7 @@ curl -X POST http://localhost:8080/api/v1/auth/reset-password \
 
 ## Outstanding production work
 
-This implementation is not production complete. Object ownership checks, a controlled first `ROLE_SUPER_ADMIN` bootstrap, authentication metrics/correlation IDs, a reliable transactional mail outbox, and PostgreSQL integration tests remain. The repository includes an `.http` request collection; refresh concurrency, lockout behavior, RBAC rules and migrations still need PostgreSQL integration coverage.
+This implementation is not production complete. Object ownership checks belong in host business modules; the documented first `ROLE_SUPER_ADMIN` bootstrap still requires controlled execution. Authentication metrics export, a reliable transactional mail outbox, and PostgreSQL integration tests remain. Request trace IDs and audit context are implemented. The repository includes an `.http` request collection; refresh concurrency, lockout behavior, RBAC rules and migrations still need PostgreSQL integration coverage. Activate the `local` Spring profile for Swagger; production disables it by default and requires the `prod` profile.
 
 The Spring Security CSRF filter remains disabled for this stateless chain; Web refresh/logout perform explicit double-submit validation. Keep any cookie-authenticated mutation behind this validation or migrate to Spring Security CSRF support. `ROLE_USER` and the role catalog are seeded by Flyway. `.env.example` sets `AUTH_COOKIE_SECURE=false` for local HTTP only; use true behind HTTPS in production.
 

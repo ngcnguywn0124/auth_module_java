@@ -1,6 +1,7 @@
 package com.base.demo_auth_module.modules.session.service.impl;
 
 import com.base.demo_auth_module.modules.session.service.SessionWorkflow;
+import com.base.demo_auth_module.config.JwtProperties;
 
 import com.base.demo_auth_module.modules.session.entity.AuthSession;
 import com.base.demo_auth_module.modules.session.entity.RefreshToken;
@@ -21,10 +22,13 @@ import java.util.UUID;
 public class SessionWorkflowImpl implements SessionWorkflow {
     private final AuthSessionRepository sessions;
     private final RefreshTokenRepository tokens;
+    private final JwtProperties jwtProperties;
 
-    public SessionWorkflowImpl(AuthSessionRepository sessions, RefreshTokenRepository tokens) {
+    public SessionWorkflowImpl(AuthSessionRepository sessions, RefreshTokenRepository tokens,
+                               JwtProperties jwtProperties) {
         this.sessions = sessions;
         this.tokens = tokens;
+        this.jwtProperties = jwtProperties;
     }
 
     @Transactional
@@ -35,9 +39,8 @@ public class SessionWorkflowImpl implements SessionWorkflow {
                 normalizeDeviceType(deviceType), remoteAddress, truncate(userAgent, 2000), now,
                 now.plus(30, ChronoUnit.DAYS)));
         String raw = TokenSecrets.generate();
-        UUID family = UUID.randomUUID();
-        tokens.save(new RefreshToken(session, TokenSecrets.sha256(raw), family, now,
-                min(now.plus(7, ChronoUnit.DAYS), session.getAbsoluteExpiresAt())));
+        tokens.save(new RefreshToken(session, TokenSecrets.sha256(raw), now,
+                min(now.plus(jwtProperties.getRefreshTokenExpiration()), session.getAbsoluteExpiresAt())));
         return new SessionCredentials(session, raw);
     }
 

@@ -2,6 +2,7 @@ package com.base.demo_auth_module.modules.session.service.impl;
 
 import com.base.demo_auth_module.modules.session.service.RefreshWorkflow;
 import com.base.demo_auth_module.modules.session.service.SessionWorkflow;
+import com.base.demo_auth_module.config.JwtProperties;
 
 import com.base.demo_auth_module.modules.audit.entity.AuditLog;
 import com.base.demo_auth_module.modules.audit.repository.AuditLogRepository;
@@ -27,14 +28,17 @@ public class RefreshWorkflowImpl implements RefreshWorkflow {
     private final UserRepository users;
     private final JwtService jwtService;
     private final AuditLogRepository auditLogs;
+    private final JwtProperties jwtProperties;
 
     public RefreshWorkflowImpl(RefreshTokenRepository tokens, AuthSessionRepository sessions,
-                           UserRepository users, JwtService jwtService, AuditLogRepository auditLogs) {
+                           UserRepository users, JwtService jwtService, AuditLogRepository auditLogs,
+                           JwtProperties jwtProperties) {
         this.tokens = tokens;
         this.sessions = sessions;
         this.users = users;
         this.jwtService = jwtService;
         this.auditLogs = auditLogs;
+        this.jwtProperties = jwtProperties;
     }
 
     @Transactional
@@ -50,12 +54,11 @@ public class RefreshWorkflowImpl implements RefreshWorkflow {
 
         if (old.getConsumedAt() != null) {
             session.revoke(now, "REFRESH_TOKEN_REUSE");
-            tokens.revokeFamily(old.getFamilyId(), now);
             tokens.revokeSessionTokens(session.getId(), now);
             auditLogs.save(new AuditLog(session.getUser(), session.getUser().getEmail(),
                     "AUTH_REFRESH_REUSE_DETECTED", "AUTH_SESSION", session.getId().toString(),
                     "Consumed refresh token was presented again; session and token family revoked",
-                    java.util.Map.of("familyId", old.getFamilyId().toString()), now));
+                    java.util.Map.of("sessionId", session.getId().toString()), now));
             return Rotation.rejected(RejectReason.REUSE_DETECTED);
         }
         if (old.getRevokedAt() != null || session.isRevoked()) return Rotation.rejected(RejectReason.REVOKED);
@@ -77,10 +80,13 @@ public class RefreshWorkflowImpl implements RefreshWorkflow {
         }
 
         String nextRaw = TokenSecrets.generate();
-        RefreshToken next = tokens.saveAndFlush(new RefreshToken(session, TokenSecrets.sha256(nextRaw),
-                old.getFamilyId(), now,
-                SessionWorkflow.min(now.plus(7, ChronoUnit.DAYS), session.getAbsoluteExpiresAt())));
-        old.consume(now, next);
+        old.consume(now);
+        // Free the per-session active-token slot before inserting its replacement.
+        // Both writes remain in this transaction, so an insert failure restores the old token.
+        tokens.flush();
+        RefreshToken next = tokens.saveAndFlush(new RefreshToken(session, TokenSecrets.sha256(nextRaw), now,
+                SessionWorkflow.min(now.plus(jwtProperties.getRefreshTokenExpiration()), session.getAbsoluteExpiresAt())));
+        old.linkReplacement(next);
         session.markUsed(now);
         User user = users.findByIdWithRolesAndPermissions(session.getUser().getId()).orElseThrow();
         String access = jwtService.createAccessToken(user, session.getId());

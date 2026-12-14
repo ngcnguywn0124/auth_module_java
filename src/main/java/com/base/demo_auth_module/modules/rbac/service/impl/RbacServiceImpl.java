@@ -42,6 +42,13 @@ public class RbacServiceImpl implements RbacService {
         return roles.findAllWithPermissions().stream().map(RoleResponse::from).toList();
     }
 
+    @PreAuthorize("hasAuthority('role:read')")
+    @Transactional(readOnly = true)
+    public RoleResponse role(UUID roleId) {
+        return roles.findByIdWithPermissions(roleId).map(RoleResponse::from)
+                .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
+    }
+
     @PreAuthorize("hasAuthority('permission:read')")
     @Transactional(readOnly = true)
     public List<PermissionResponse> permissions() {
