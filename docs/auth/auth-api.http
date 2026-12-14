@@ -1,0 +1,87 @@
+@baseUrl = http://localhost:8080
+@accessToken = replace-after-login
+
+### Register
+POST {{baseUrl}}/api/v1/auth/register
+Content-Type: application/json
+
+{"email":"person@example.test","password":"A-long-unique-passphrase1!","fullName":"Example Person"}
+
+### Verify email
+POST {{baseUrl}}/api/v1/auth/verify-email
+Content-Type: application/json
+
+{"email":"person@example.test","code":"123456"}
+
+### Resend verification (generic response)
+POST {{baseUrl}}/api/v1/auth/resend-verification
+Content-Type: application/json
+
+{"email":"person@example.test"}
+
+### Web login (refresh cookie + CSRF response)
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"person@example.test","password":"A-long-unique-passphrase1!"}
+
+### Mobile login (stores refresh token in native secure storage)
+POST {{baseUrl}}/api/v1/auth/mobile/login
+Content-Type: application/json
+
+{"email":"person@example.test","password":"A-long-unique-passphrase1!","deviceType":"ANDROID"}
+
+### Current account
+GET {{baseUrl}}/api/v1/auth/me
+Authorization: Bearer {{accessToken}}
+
+### Web refresh (send auth_refresh and auth_csrf cookies; copy auth_csrf to header)
+POST {{baseUrl}}/api/v1/auth/refresh
+X-CSRF-Token: replace-with-auth-csrf-cookie
+
+### Mobile refresh
+POST {{baseUrl}}/api/v1/auth/mobile/refresh
+Content-Type: application/json
+
+{"refreshToken":"MOBILE_REFRESH_TOKEN"}
+
+### Web logout (send auth cookies and matching CSRF header)
+POST {{baseUrl}}/api/v1/auth/logout
+X-CSRF-Token: replace-with-auth-csrf-cookie
+
+### Mobile logout
+POST {{baseUrl}}/api/v1/auth/mobile/logout
+Content-Type: application/json
+
+{"refreshToken":"MOBILE_REFRESH_TOKEN"}
+
+### Change password
+POST {{baseUrl}}/api/v1/auth/change-password
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"currentPassword":"Current-long-passphrase1!","newPassword":"New-unique-long-passphrase2!"}
+
+### Forgot password (generic response)
+POST {{baseUrl}}/api/v1/auth/forgot-password
+Content-Type: application/json
+
+{"email":"person@example.test"}
+
+### Reset password
+POST {{baseUrl}}/api/v1/auth/reset-password
+Content-Type: application/json
+
+{"email":"person@example.test","code":"123456","newPassword":"A-new-unique-long-passphrase2!"}
+
+### List sessions
+GET {{baseUrl}}/api/v1/auth/sessions
+Authorization: Bearer {{accessToken}}
+
+### Revoke all own sessions
+DELETE {{baseUrl}}/api/v1/auth/sessions
+Authorization: Bearer {{accessToken}}
+
+### Read role catalog (requires role:read)
+GET {{baseUrl}}/api/v1/roles
+Authorization: Bearer {{accessToken}}

@@ -1,5 +1,6 @@
 HELP.md
 target/
+.maven-home/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
@@ -18,7 +19,8 @@ target/
 *.iws
 *.iml
 *.ipr
-
+*.pem
+*.key
 ### NetBeans ###
 /nbproject/private/
 /nbbuild/
@@ -32,3 +34,4 @@ build/
 ### VS Code ###
 .vscode/
 AGENTS.md
+test.html

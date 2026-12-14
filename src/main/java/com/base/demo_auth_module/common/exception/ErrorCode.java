@@ -44,6 +44,7 @@ public enum ErrorCode {
     CANNOT_MODIFY_SELF("CANNOT_MODIFY_SELF", "Bạn không thể tự chỉnh sửa thông tin tài khoản của chính mình từ trang quản trị", HttpStatus.BAD_REQUEST),
     HIERARCHY_VIOLATION("HIERARCHY_VIOLATION", "Bạn không thể quản lý hoặc gán vai trò có cấp bậc bằng hoặc cao hơn vai trò của bạn", HttpStatus.FORBIDDEN),
     OTP_COOLDOWN("OTP_COOLDOWN", "Vui lòng đợi 30 giây trước khi yêu cầu gửi lại mã", HttpStatus.TOO_MANY_REQUESTS),
+    RATE_LIMIT_EXCEEDED("RATE_LIMIT_EXCEEDED", "Quá nhiều yêu cầu. Vui lòng thử lại sau.", HttpStatus.TOO_MANY_REQUESTS),
     SUPER_ADMIN_ALREADY_EXISTS("SUPER_ADMIN_ALREADY_EXISTS", "Chỉ được phép có duy nhất một Super Admin trong hệ thống", HttpStatus.BAD_REQUEST),
     CANNOT_DELETE_SUPER_ADMIN("CANNOT_DELETE_SUPER_ADMIN", "Không thể xóa tài khoản Super Admin", HttpStatus.BAD_REQUEST),
     CANNOT_LOCK_SUPER_ADMIN("CANNOT_LOCK_SUPER_ADMIN", "Không thể khóa hoặc vô hiệu hóa tài khoản Super Admin", HttpStatus.BAD_REQUEST),

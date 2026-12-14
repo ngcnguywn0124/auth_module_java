@@ -1,6 +1,9 @@
 
 package com.base.demo_auth_module.config;
 
+import com.base.demo_auth_module.modules.auth.security.AuthUserDetailsService;
+import com.base.demo_auth_module.modules.auth.security.JwtAuthenticationFilter;
+
 import com.base.demo_auth_module.common.security.RestAccessDeniedHandler;
 import com.base.demo_auth_module.common.security.RestAuthenticationEntryPoint;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +17,10 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
@@ -30,7 +37,9 @@ import java.util.List;
         AuthProperties.class,
         CorsProperties.class,
         VerificationProperties.class,
-        AppMailProperties.class
+        AppMailProperties.class,
+        RateLimitProperties.class,
+        InitialSuperAdminProperties.class
 })
 public class SecurityConfig {
 
@@ -76,18 +85,21 @@ public class SecurityConfig {
                                 HttpMethod.POST,
                                 apiPrefix + "/auth/register",
                                 apiPrefix + "/auth/login",
+                                apiPrefix + "/auth/verify-email",
+                                apiPrefix + "/auth/resend-verification",
+                                apiPrefix + "/auth/mobile/login",
+                                apiPrefix + "/auth/mobile/refresh",
+                                apiPrefix + "/auth/mobile/logout",
                                 apiPrefix + "/auth/refresh",
                                 apiPrefix + "/auth/logout",
                                 apiPrefix + "/auth/forgot-password",
-                                apiPrefix + "/auth/reset-password",
-                                apiPrefix + "/auth/verify-otp",
-                                apiPrefix + "/auth/resend-otp",
-                                apiPrefix + "/contacts"
+                                apiPrefix + "/auth/reset-password"
                         ).permitAll()
 
                         // API documentation and health check
                         .requestMatchers(
                                 "/actuator/health",
+                                "/.well-known/jwks.json",
                                 "/swagger-ui.html",
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**"
@@ -103,6 +115,19 @@ public class SecurityConfig {
                 )
 
                 .build();
+    }
+
+    @Bean
+    AuthenticationProvider authenticationProvider(AuthUserDetailsService userDetailsService,
+                                                   PasswordEncoder passwordEncoder) {
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider(userDetailsService);
+        provider.setPasswordEncoder(passwordEncoder);
+        return provider;
+    }
+
+    @Bean
+    AuthenticationManager authenticationManager(AuthenticationProvider authenticationProvider) {
+        return new org.springframework.security.authentication.ProviderManager(authenticationProvider);
     }
 
     @Bean
@@ -127,6 +152,7 @@ public class SecurityConfig {
                 HttpHeaders.ACCEPT,
                 "X-Requested-With",
                 "X-Trace-Id"
+                ,"X-CSRF-Token"
         ));
 
         configuration.setExposedHeaders(List.of(
