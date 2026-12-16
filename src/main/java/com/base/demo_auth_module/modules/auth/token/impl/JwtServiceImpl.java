@@ -104,20 +104,26 @@ public class JwtServiceImpl implements JwtService {
         return properties.getAccessTokenExpiration().toSeconds();
     }
 
-    public UUID getSubject(String token) {
+    @Override
+    public VerifiedAccessToken verifyAccessToken(String token) {
+        Claims claims = validate(token).getPayload();
         try {
-            return UUID.fromString(validate(token).getPayload().getSubject());
-        } catch (IllegalArgumentException exception) {
-            throw new JwtException("Invalid token subject", exception);
+            UUID userId = UUID.fromString(claims.getSubject());
+            UUID sessionId = UUID.fromString(claims.get("sid", String.class));
+            return new VerifiedAccessToken(userId, sessionId);
+        } catch (IllegalArgumentException | NullPointerException exception) {
+            throw new JwtException("Invalid token claims", exception);
         }
     }
 
+    @Override
+    public UUID getSubject(String token) {
+        return verifyAccessToken(token).userId();
+    }
+
+    @Override
     public UUID getSessionId(String token) {
-        try {
-            return UUID.fromString(validate(token).getPayload().get("sid", String.class));
-        } catch (IllegalArgumentException | NullPointerException exception) {
-            throw new JwtException("Invalid token session", exception);
-        }
+        return verifyAccessToken(token).sessionId();
     }
 
     public boolean isValid(String token) {
@@ -148,8 +154,8 @@ public class JwtServiceImpl implements JwtService {
         try {
             String headerJson = new String(Base64.getUrlDecoder().decode(parts[0]), java.nio.charset.StandardCharsets.UTF_8);
             tools.jackson.databind.JsonNode header = HEADER_MAPPER.readTree(headerJson);
-            if (!"RS256".equals(header.path("alg").asText())) throw new JwtException("Unexpected signing algorithm");
-            kid = header.path("kid").asText();
+            if (!"RS256".equals(header.path("alg").asString(""))) throw new JwtException("Unexpected signing algorithm");
+            kid = header.path("kid").asString("");
         } catch (tools.jackson.core.JacksonException | IllegalArgumentException exception) {
             throw new JwtException("Malformed token header", exception);
         }

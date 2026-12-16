@@ -2,8 +2,6 @@ package com.base.demo_auth_module.modules.auth.service.impl;
 
 import com.base.demo_auth_module.common.exception.AppException;
 import com.base.demo_auth_module.common.exception.ErrorCode;
-import com.base.demo_auth_module.modules.audit.entity.AuditLog;
-import com.base.demo_auth_module.modules.audit.repository.AuditLogRepository;
 import com.base.demo_auth_module.config.AuthProperties;
 import com.base.demo_auth_module.modules.auth.notification.EmailService;
 import com.base.demo_auth_module.modules.auth.security.AuthUserDetailsService;
@@ -28,11 +26,12 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.net.InetAddress;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 
 @Service
@@ -52,7 +51,6 @@ public class AuthServiceImpl implements AuthService {
     private final AuthProperties authProperties;
     private final LoginAttemptWorkflow loginAttempts;
     private final PasswordRehashWorkflow passwordRehashWorkflow;
-    private final AuditLogRepository auditLogs;
 
     @Override
     public void register(String email, String password, String fullName, String clientIp) {
@@ -92,7 +90,6 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    @Transactional
     public AuthTokensResponse login(String email, String password, String deviceType,
                              String userAgent, InetAddress remoteAddress) {
         String address = remoteAddress == null ? "unknown" : remoteAddress.getHostAddress();
@@ -100,9 +97,11 @@ public class AuthServiceImpl implements AuthService {
         requireAllowed("login-account", email.toLowerCase(Locale.ROOT),
                 authProperties.getLoginAccountPer15Minutes(), Duration.ofMinutes(15));
         loginAttempts.unlockIfExpired(email);
+        CustomUserPrincipal principal;
         try {
-            authenticationManager.authenticate(
+            var authentication = authenticationManager.authenticate(
                     UsernamePasswordAuthenticationToken.unauthenticated(email, password));
+            principal = (CustomUserPrincipal) authentication.getPrincipal();
         } catch (BadCredentialsException exception) {
             loginAttempts.recordBadCredentials(email);
             throw new AppException(ErrorCode.INVALID_CREDENTIALS);
@@ -110,14 +109,9 @@ public class AuthServiceImpl implements AuthService {
             throw new AppException(ErrorCode.INVALID_CREDENTIALS);
         }
         loginAttempts.recordSuccess(email);
-        CustomUserPrincipal principal = (CustomUserPrincipal) userDetailsService.loadUserByUsername(email);
         passwordRehashWorkflow.rehashIfNeeded(principal.getId(), password);
         SessionWorkflow.SessionCredentials credentials = sessionWorkflow.create(principal.user(),
                 deviceType, remoteAddress, userAgent);
-        auditLogs.save(new AuditLog(principal.user(), principal.getUsername(), "AUTH_LOGIN_SUCCESS",
-                "AUTH_SESSION", credentials.session().getId().toString(), "User login succeeded",
-                java.util.Map.of("deviceType", deviceType == null ? "unknown" : deviceType),
-                java.time.Instant.now()));
         return new AuthTokensResponse(jwtService.createAccessToken(principal.user(), credentials.session().getId()),
                 jwtService.getAccessTokenExpiresInSeconds(), credentials.rawRefreshToken(),
                 credentials.session().getId(), account(principal));
@@ -125,6 +119,9 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public AuthTokensResponse refresh(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            throw new AppException(ErrorCode.REFRESH_TOKEN_INVALID);
+        }
         RefreshWorkflow.Rotation rotation = refreshWorkflow.rotate(rawRefreshToken);
         if (!rotation.isSuccessful()) {
             if (rotation.rejection() == RefreshWorkflow.RejectReason.REUSE_DETECTED) {
@@ -178,7 +175,18 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public AccountResponse account(CustomUserPrincipal principal) {
-        return new AccountResponse(principal.getId(), principal.getUsername(), principal.getFullName());
+        List<String> roles = principal.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .filter(authority -> authority.startsWith("ROLE_"))
+                .sorted()
+                .toList();
+        List<String> permissions = principal.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .filter(authority -> !authority.startsWith("ROLE_"))
+                .sorted()
+                .toList();
+        return new AccountResponse(principal.getId(), principal.getUsername(), principal.getFullName(),
+                roles, permissions);
     }
 
     private void requireAllowed(String bucket, String identity, int limit, Duration window) {

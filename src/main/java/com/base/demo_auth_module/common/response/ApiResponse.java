@@ -2,6 +2,7 @@
 package com.base.demo_auth_module.common.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import org.slf4j.MDC;
 
 import java.time.Instant;
 
@@ -23,14 +24,7 @@ public record ApiResponse<T>(
     }
 
     public static <T> ApiResponse<T> ok(String message, T data) {
-        return new ApiResponse<>(
-                true,
-                SUCCESS_CODE,
-                message,
-                data,
-                null,
-                Instant.now()
-        );
+        return ok(message, data, MDC.get("traceId"));
     }
 
     public static <T> ApiResponse<T> ok(

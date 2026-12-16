@@ -2,6 +2,7 @@ package com.base.demo_auth_module.modules.session.service.impl;
 
 import com.base.demo_auth_module.modules.session.service.RefreshWorkflow;
 import com.base.demo_auth_module.modules.session.service.SessionWorkflow;
+import com.base.demo_auth_module.config.AuthProperties;
 import com.base.demo_auth_module.config.JwtProperties;
 
 import com.base.demo_auth_module.modules.audit.entity.AuditLog;
@@ -19,7 +20,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 
 @Service
 public class RefreshWorkflowImpl implements RefreshWorkflow {
@@ -29,16 +29,18 @@ public class RefreshWorkflowImpl implements RefreshWorkflow {
     private final JwtService jwtService;
     private final AuditLogRepository auditLogs;
     private final JwtProperties jwtProperties;
+    private final AuthProperties authProperties;
 
     public RefreshWorkflowImpl(RefreshTokenRepository tokens, AuthSessionRepository sessions,
                            UserRepository users, JwtService jwtService, AuditLogRepository auditLogs,
-                           JwtProperties jwtProperties) {
+                           JwtProperties jwtProperties, AuthProperties authProperties) {
         this.tokens = tokens;
         this.sessions = sessions;
         this.users = users;
         this.jwtService = jwtService;
         this.auditLogs = auditLogs;
         this.jwtProperties = jwtProperties;
+        this.authProperties = authProperties;
     }
 
     @Transactional
@@ -68,7 +70,7 @@ public class RefreshWorkflowImpl implements RefreshWorkflow {
             tokens.revokeSessionTokens(session.getId(), now);
             return Rotation.rejected(RejectReason.EXPIRED);
         }
-        if (!session.getLastUsedAt().plus(7, ChronoUnit.DAYS).isAfter(now)) {
+        if (!session.getLastUsedAt().plus(authProperties.getSessionIdleTimeout()).isAfter(now)) {
             session.revoke(now, "IDLE_TIMEOUT");
             tokens.revokeSessionTokens(session.getId(), now);
             return Rotation.rejected(RejectReason.EXPIRED);

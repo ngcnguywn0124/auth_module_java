@@ -9,8 +9,11 @@ import com.base.demo_auth_module.modules.auth.dto.response.MessageResponse;
 import com.base.demo_auth_module.modules.auth.dto.response.WebLoginResponse;
 import com.base.demo_auth_module.modules.session.dto.response.SessionResponse;
 
+import com.base.demo_auth_module.common.exception.AppException;
+import com.base.demo_auth_module.common.exception.ErrorCode;
 import com.base.demo_auth_module.common.response.ApiResponse;
 import com.base.demo_auth_module.config.AuthProperties;
+import com.base.demo_auth_module.config.JwtProperties;
 import com.base.demo_auth_module.modules.auth.service.AuthService;
 import jakarta.validation.Valid;
 
@@ -40,6 +43,7 @@ import java.util.Base64;
 public class AuthController {
     private final AuthService authService;
     private final AuthProperties authProperties;
+    private final JwtProperties jwtProperties;
     private final SessionManagementService sessionManagementService;
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -119,7 +123,10 @@ public class AuthController {
             @CookieValue(name = "auth_csrf", required = false) String csrfCookie,
             @RequestHeader(name = "X-CSRF-Token", required = false) String csrfHeader) {
         verifyCsrf(csrfCookie, csrfHeader);
-        AuthTokensResponse result = authService.refresh(refreshToken == null ? "" : refreshToken);
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw new AppException(ErrorCode.REFRESH_TOKEN_INVALID);
+        }
+        AuthTokensResponse result = authService.refresh(refreshToken);
         String nextCsrf = csrfToken();
         return ResponseEntity.ok()
                 .header("Set-Cookie", refreshCookie(result.refreshToken()).toString())
@@ -180,12 +187,12 @@ public class AuthController {
 
     private ResponseCookie refreshCookie(String value) {
         return ResponseCookie.from("auth_refresh", value).httpOnly(true).secure(authProperties.isSecureCookies())
-                .sameSite("Lax").path("/api/v1/auth").maxAge(java.time.Duration.ofDays(7)).build();
+                .sameSite("Lax").path("/api/v1/auth").maxAge(jwtProperties.getRefreshTokenExpiration()).build();
     }
 
     private ResponseCookie csrfCookie(String value) {
         return ResponseCookie.from("auth_csrf", value).httpOnly(false).secure(authProperties.isSecureCookies())
-                .sameSite("Lax").path("/api/v1/auth").maxAge(java.time.Duration.ofDays(7)).build();
+                .sameSite("Lax").path("/api/v1/auth").maxAge(jwtProperties.getRefreshTokenExpiration()).build();
     }
 
     private ResponseCookie expiredCookie(String name, boolean httpOnly) {

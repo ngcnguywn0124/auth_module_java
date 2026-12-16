@@ -10,6 +10,7 @@ import com.base.demo_auth_module.modules.session.service.RefreshWorkflow;
 import com.base.demo_auth_module.modules.user.entity.User;
 import com.base.demo_auth_module.modules.user.repository.UserRepository;
 import com.base.demo_auth_module.common.util.TokenSecrets;
+import com.base.demo_auth_module.config.AuthProperties;
 import com.base.demo_auth_module.config.JwtProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -54,7 +55,8 @@ class RefreshWorkflowTest {
         when(users.findByIdWithRolesAndPermissions(user.getId())).thenReturn(Optional.of(user));
         when(jwt.createAccessToken(user, sessionId)).thenReturn("signed-access-token");
 
-        RefreshWorkflowImpl workflow = new RefreshWorkflowImpl(tokens, sessions, users, jwt, audit, new JwtProperties());
+        RefreshWorkflowImpl workflow = new RefreshWorkflowImpl(tokens, sessions, users, jwt, audit,
+                new JwtProperties(), new AuthProperties());
         var result = workflow.rotate(raw);
 
         assertTrue(result.isSuccessful());
@@ -91,7 +93,8 @@ class RefreshWorkflowTest {
         when(sessions.findByIdForUpdate(sessionId)).thenReturn(Optional.of(session));
         when(tokens.findByHashForUpdate(TokenSecrets.sha256(raw))).thenReturn(Optional.of(old));
 
-        RefreshWorkflowImpl workflow = new RefreshWorkflowImpl(tokens, sessions, users, jwt, audit, new JwtProperties());
+        RefreshWorkflowImpl workflow = new RefreshWorkflowImpl(tokens, sessions, users, jwt, audit,
+                new JwtProperties(), new AuthProperties());
         var result = workflow.rotate(raw);
 
         assertFalse(result.isSuccessful());

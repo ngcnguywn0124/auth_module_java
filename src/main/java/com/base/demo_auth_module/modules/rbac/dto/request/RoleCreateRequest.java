@@ -6,7 +6,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 
-public record RoleCreateRequest(@NotBlank @Pattern(regexp = "^[A-Z][A-Z0-9_]*$") @Size(max = 80) String code,
+public record RoleCreateRequest(@NotBlank @Pattern(regexp = "^ROLE_[A-Z0-9_]+$") @Size(max = 80) String code,
                                 @NotBlank @Size(max = 100) String name,
                                 @Size(max = 255) String description,
                                 @NotNull @Size(max = 100) List<@NotBlank String> permissionCodes) { }

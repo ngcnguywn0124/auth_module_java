@@ -2,8 +2,11 @@ package com.base.demo_auth_module.modules.session.service.impl;
 
 import com.base.demo_auth_module.modules.session.service.SessionWorkflow;
 import com.base.demo_auth_module.modules.session.service.UserAgentDisplayNameService;
+import com.base.demo_auth_module.config.AuthProperties;
 import com.base.demo_auth_module.config.JwtProperties;
 
+import com.base.demo_auth_module.modules.audit.entity.AuditLog;
+import com.base.demo_auth_module.modules.audit.repository.AuditLogRepository;
 import com.base.demo_auth_module.modules.session.entity.AuthSession;
 import com.base.demo_auth_module.modules.session.entity.RefreshToken;
 import com.base.demo_auth_module.modules.session.repository.AuthSessionRepository;
@@ -16,22 +19,28 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.net.InetAddress;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
+import java.util.Map;
 
 @Service
 public class SessionWorkflowImpl implements SessionWorkflow {
     private final AuthSessionRepository sessions;
     private final RefreshTokenRepository tokens;
     private final JwtProperties jwtProperties;
+    private final AuthProperties authProperties;
     private final UserAgentDisplayNameService userAgentDisplayNameService;
+    private final AuditLogRepository auditLogs;
 
     public SessionWorkflowImpl(AuthSessionRepository sessions, RefreshTokenRepository tokens,
                                JwtProperties jwtProperties,
-                               UserAgentDisplayNameService userAgentDisplayNameService) {
+                               AuthProperties authProperties,
+                               UserAgentDisplayNameService userAgentDisplayNameService,
+                               AuditLogRepository auditLogs) {
         this.sessions = sessions;
         this.tokens = tokens;
         this.jwtProperties = jwtProperties;
+        this.authProperties = authProperties;
         this.userAgentDisplayNameService = userAgentDisplayNameService;
+        this.auditLogs = auditLogs;
     }
 
     @Transactional
@@ -39,12 +48,16 @@ public class SessionWorkflowImpl implements SessionWorkflow {
                                      InetAddress remoteAddress, String userAgent) {
         Instant now = Instant.now();
         String friendlyName = userAgentDisplayNameService.displayName(userAgent);
+        String normalizedDeviceType = normalizeDeviceType(deviceType);
         AuthSession session = sessions.save(new AuthSession(user, friendlyName, null,
-                normalizeDeviceType(deviceType), remoteAddress, truncate(userAgent, 2000), now,
-                now.plus(30, ChronoUnit.DAYS)));
+                normalizedDeviceType, remoteAddress, truncate(userAgent, 2000), now,
+                now.plus(authProperties.getSessionAbsoluteLifetime())));
         String raw = TokenSecrets.generate();
         tokens.save(new RefreshToken(session, TokenSecrets.sha256(raw), now,
                 min(now.plus(jwtProperties.getRefreshTokenExpiration()), session.getAbsoluteExpiresAt())));
+        auditLogs.save(new AuditLog(user, user.getEmail(), "AUTH_LOGIN_SUCCESS",
+                "AUTH_SESSION", session.getId().toString(), "User login succeeded",
+                Map.of("deviceType", normalizedDeviceType), now));
         return new SessionCredentials(session, raw);
     }
 

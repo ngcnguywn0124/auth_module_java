@@ -27,8 +27,8 @@ public class UserVerification {
     @Column(nullable = false, length = 254) private String destination;
     @Column(name = "token_hash", nullable = false, length = 64)
     private String tokenHash;
-    @Column(nullable = false) private short attempts;
-    @Column(name = "max_attempts", nullable = false) private short maxAttempts;
+    @Column(nullable = false) private int attempts;
+    @Column(name = "max_attempts", nullable = false) private int maxAttempts;
     @Column(name = "created_at", nullable = false) private Instant createdAt;
     @Column(name = "expires_at", nullable = false) private Instant expiresAt;
     @Column(name = "used_at") private Instant usedAt;
@@ -36,7 +36,7 @@ public class UserVerification {
 
     protected UserVerification() { }
     public UserVerification(User user, String purpose, String method, String destination, String tokenHash,
-                            short maxAttempts, Instant createdAt, Instant expiresAt) {
+                            int maxAttempts, Instant createdAt, Instant expiresAt) {
         this.user = user;
         this.purpose = purpose;
         this.method = method;
@@ -51,8 +51,8 @@ public class UserVerification {
     public String getMethod() { return method; }
     public String getDestination() { return destination; }
     public String getTokenHash() { return tokenHash; }
-    public short getAttempts() { return attempts; }
-    public short getMaxAttempts() { return maxAttempts; }
+    public int getAttempts() { return attempts; }
+    public int getMaxAttempts() { return maxAttempts; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getExpiresAt() { return expiresAt; }
     public Instant getUsedAt() { return usedAt; }

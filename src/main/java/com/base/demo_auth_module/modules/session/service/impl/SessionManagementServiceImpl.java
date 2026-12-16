@@ -36,8 +36,8 @@ public class SessionManagementServiceImpl implements SessionManagementService {
     @Transactional
     public void revoke(UUID userId, UUID sessionId, String reason) {
         AuthSession session = sessions.findByIdForUpdate(sessionId)
-                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
-        if (!session.getUser().getId().equals(userId)) throw new AppException(ErrorCode.USER_NOT_FOUND);
+                .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
+        if (!session.getUser().getId().equals(userId)) throw new AppException(ErrorCode.SESSION_NOT_FOUND);
         revoke(session, reason);
     }
 

@@ -31,7 +31,7 @@ public class AuthSession {
     @JdbcTypeCode(SqlTypes.INET)
     @Column(name = "ip_address", columnDefinition = "inet")
     private InetAddress ipAddress;
-    @Column(name = "user_agent") private String userAgent;
+    @Column(name = "user_agent", columnDefinition = "text") private String userAgent;
     @Column(name = "created_at", nullable = false) private Instant createdAt;
     @Column(name = "last_used_at", nullable = false) private Instant lastUsedAt;
     @Column(name = "absolute_expires_at", nullable = false) private Instant absoluteExpiresAt;

@@ -57,6 +57,7 @@ public class Role {
     public String getName() { return name; }
     public String getDescription() { return description; }
     public boolean isSystem() { return system; }
+    public int getLevel() { return level; }
     public Set<Permission> getPermissions() { return permissions; }
     public void updateDetails(String name, String description) {
         this.name = name;

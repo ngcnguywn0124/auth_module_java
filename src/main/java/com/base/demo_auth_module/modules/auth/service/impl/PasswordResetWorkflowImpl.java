@@ -51,7 +51,7 @@ public class PasswordResetWorkflowImpl implements PasswordResetWorkflow {
         verifications.invalidateOpen(user.getId(), "PASSWORD_RESET", now);
         String code = verificationCodes.generate();
         verifications.save(new UserVerification(user, "PASSWORD_RESET", "OTP", user.getEmail(),
-                verificationCodes.digest(code), (short) verificationProperties.getMaxAttempts(), now,
+                verificationCodes.digest(code), verificationProperties.getMaxAttempts(), now,
                 now.plus(verificationProperties.getOtpExpirationMinutes(), ChronoUnit.MINUTES)));
         return new ResetRequest(user.getEmail(), code);
     }

@@ -2,10 +2,12 @@
 package com.base.demo_auth_module.modules.auth.security;
 
 
-import com.base.demo_auth_module.modules.auth.token.JwtTokenProvider;
+import com.base.demo_auth_module.config.AuthProperties;
+import com.base.demo_auth_module.modules.auth.token.JwtService;
 import com.base.demo_auth_module.modules.session.repository.AuthSessionRepository;
 
 import com.base.demo_auth_module.common.security.RestAuthenticationEntryPoint;
+import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -14,7 +16,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
@@ -23,6 +24,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.UUID;
 
 @Component
@@ -31,9 +33,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String BEARER_PREFIX = "Bearer ";
 
-    private final JwtTokenProvider jwtTokenProvider;
+    private final JwtService jwtService;
     private final AuthUserDetailsService userDetailsService;
     private final AuthSessionRepository sessionRepository;
+    private final AuthProperties authProperties;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
 
     @Override
@@ -51,29 +54,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        // Do not silently ignore an invalid supplied token.
-        if (!jwtTokenProvider.isValid(token)) {
+        final JwtService.VerifiedAccessToken verified;
+        try {
+            verified = jwtService.verifyAccessToken(token);
+        } catch (JwtException | IllegalArgumentException exception) {
             reject(request, response);
             return;
         }
 
         try {
-            UUID userId = jwtTokenProvider.getSubject(token);
+            UUID userId = verified.userId();
+            UUID sessionId = verified.sessionId();
 
             CustomUserPrincipal principal =
                     (CustomUserPrincipal) userDetailsService.loadUserById(userId);
 
-            UUID sessionId = jwtTokenProvider.getSessionId(token);
+            Instant idleCutoff = Instant.now().minus(authProperties.getSessionIdleTimeout());
             if (!principal.isEnabled() || !principal.isAccountNonLocked()
-                    || !sessionRepository.isActiveForUser(sessionId, userId,
-                    java.time.Instant.now().minus(java.time.Duration.ofDays(7)))) {
+                    || !sessionRepository.isActiveForUser(sessionId, userId, idleCutoff)) {
                 reject(request, response);
                 return;
             }
             principal.setSessionId(sessionId);
 
-            // Check account status here if CustomUserPrincipal does not
-            // already enforce it through a dedicated validation method.
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(
                             principal,

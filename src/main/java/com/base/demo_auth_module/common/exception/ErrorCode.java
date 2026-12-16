@@ -18,6 +18,7 @@ public enum ErrorCode {
     PHONE_ALREADY_EXISTS("PHONE_ALREADY_EXISTS", "Số điện thoại đã tồn tại", HttpStatus.CONFLICT),
 
     USER_NOT_FOUND("USER_NOT_FOUND", "Không tìm thấy người dùng", HttpStatus.NOT_FOUND),
+    SESSION_NOT_FOUND("SESSION_NOT_FOUND", "Không tìm thấy phiên đăng nhập", HttpStatus.NOT_FOUND),
     ROLE_NOT_FOUND("ROLE_NOT_FOUND", "Không tìm thấy vai trò", HttpStatus.NOT_FOUND),
     ROLE_ALREADY_EXISTS("ROLE_ALREADY_EXISTS", "Vai trò đã tồn tại", HttpStatus.CONFLICT),
 

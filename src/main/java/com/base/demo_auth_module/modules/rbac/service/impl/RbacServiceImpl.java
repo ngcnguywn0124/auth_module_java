@@ -67,12 +67,13 @@ public class RbacServiceImpl implements RbacService {
     @Transactional
     public void assign(CustomUserPrincipal actor, UUID userId, UUID roleId) {
         if (actor.getId().equals(userId)) throw new AppException(ErrorCode.CANNOT_MODIFY_SELF);
-        User target = users.findByIdWithRolesAndPermissions(userId)
+        users.findByIdWithRolesAndPermissions(userId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        User actorUser = users.findByIdWithRolesAndPermissions(actor.getId())
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
         Role role = roles.findByIdForUpdate(roleId).orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
-        requireBreakGlassForProtectedRole(actor, role.getCode());
+        requireManageableRole(actorUser, role);
         if ("ROLE_GUEST".equals(role.getCode())) throw new AppException(ErrorCode.HIERARCHY_VIOLATION);
-        User actorUser = users.getReferenceById(actor.getId());
         int changed = jdbc.update("""
                 INSERT INTO user_roles (user_id, role_id, assigned_by, assigned_at)
                 VALUES (?, ?, ?, CURRENT_TIMESTAMP)
@@ -89,21 +90,32 @@ public class RbacServiceImpl implements RbacService {
         if (actor.getId().equals(userId)) throw new AppException(ErrorCode.CANNOT_MODIFY_SELF);
         User target = users.findByIdWithRolesAndPermissions(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        User actorUser = users.findByIdWithRolesAndPermissions(actor.getId())
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
         Role role = roles.findByIdForUpdate(roleId).orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
-        requireBreakGlassForProtectedRole(actor, role.getCode());
+        requireManageableRole(actorUser, role);
         if ("ROLE_SUPER_ADMIN".equals(role.getCode())
                 && jdbc.queryForObject("SELECT count(*) FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.code = ?", Long.class, role.getCode()) <= 1) {
             throw new AppException(ErrorCode.CANNOT_DELETE_SUPER_ADMIN);
         }
         int changed = jdbc.update("DELETE FROM user_roles WHERE user_id = ? AND role_id = ?", userId, roleId);
-        if (changed > 0) auditLogs.save(new AuditLog(users.getReferenceById(actor.getId()), actor.getUsername(),
+        if (changed > 0) auditLogs.save(new AuditLog(actorUser, actor.getUsername(),
                 "RBAC_ROLE_REVOKED", "USER", target.getId().toString(), "Role revoked from user",
                 Map.of("roleCode", role.getCode()), Instant.now()));
     }
 
-    private static void requireBreakGlassForProtectedRole(CustomUserPrincipal actor, String roleCode) {
-        if (("ROLE_SUPER_ADMIN".equals(roleCode) || "ROLE_ADMIN".equals(roleCode))
-                && actor.getAuthorities().stream().noneMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()))) {
+    private static void requireManageableRole(User actorUser, Role targetRole) {
+        boolean isSuperAdmin = actorUser.getRoles().stream()
+                .anyMatch(role -> "ROLE_SUPER_ADMIN".equals(role.getCode()));
+        if (("ROLE_SUPER_ADMIN".equals(targetRole.getCode()) || "ROLE_ADMIN".equals(targetRole.getCode()))
+                && !isSuperAdmin) {
+            throw new AppException(ErrorCode.HIERARCHY_VIOLATION);
+        }
+        int actorMaxLevel = actorUser.getRoles().stream()
+                .mapToInt(Role::getLevel)
+                .max()
+                .orElse(0);
+        if (!isSuperAdmin && actorMaxLevel <= targetRole.getLevel()) {
             throw new AppException(ErrorCode.HIERARCHY_VIOLATION);
         }
     }

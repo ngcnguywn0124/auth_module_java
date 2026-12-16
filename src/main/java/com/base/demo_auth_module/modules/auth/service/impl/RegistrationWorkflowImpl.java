@@ -58,7 +58,7 @@ public class RegistrationWorkflowImpl implements RegistrationWorkflow {
         String code = verificationCodes.generate();
         Instant now = Instant.now();
         verifications.save(new UserVerification(user, "EMAIL_VERIFY", "OTP", user.getEmail(),
-                verificationCodes.digest(code), (short) verificationProperties.getMaxAttempts(), now,
+                verificationCodes.digest(code), verificationProperties.getMaxAttempts(), now,
                 now.plus(verificationProperties.getOtpExpirationMinutes(), ChronoUnit.MINUTES)));
         return new PendingRegistration(email.trim(), code);
     }
@@ -94,7 +94,7 @@ public class RegistrationWorkflowImpl implements RegistrationWorkflow {
         verifications.invalidateOpen(user.getId(), "EMAIL_VERIFY", now);
         String code = verificationCodes.generate();
         verifications.save(new UserVerification(user, "EMAIL_VERIFY", "OTP", user.getEmail(),
-                verificationCodes.digest(code), (short) verificationProperties.getMaxAttempts(), now,
+                verificationCodes.digest(code), verificationProperties.getMaxAttempts(), now,
                 now.plus(verificationProperties.getOtpExpirationMinutes(), ChronoUnit.MINUTES)));
         return new PendingRegistration(user.getEmail(), code);
     }

@@ -1,6 +1,5 @@
 package com.base.demo_auth_module.modules.rbac.service.impl;
 
-import com.base.demo_auth_module.modules.rbac.service.RbacService;
 import com.base.demo_auth_module.modules.rbac.service.RoleAdministrationService;
 import com.base.demo_auth_module.modules.rbac.dto.response.RoleResponse;
 
@@ -55,6 +54,7 @@ public class RoleAdministrationServiceImpl implements RoleAdministrationService 
         Role role = roles.findByIdForUpdate(roleId)
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
         if (role.isSystem()) throw new AppException(ErrorCode.SYSTEM_ROLE_CANNOT_BE_DELETED);
+        requireManageableCustomRole(actor, role);
         protectPrivilegedAssignments(actor, roleId);
         List<String> codes = validatePermissions(actor, permissionCodes);
         role.updateDetails(name.trim(), description);
@@ -69,6 +69,8 @@ public class RoleAdministrationServiceImpl implements RoleAdministrationService 
         Role role = roles.findByIdForUpdate(roleId)
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
         if (role.isSystem()) throw new AppException(ErrorCode.SYSTEM_ROLE_CANNOT_BE_DELETED);
+        requireManageableCustomRole(actor, role);
+        protectPrivilegedAssignments(actor, roleId);
         Long assignments = jdbc.queryForObject("SELECT count(*) FROM user_roles WHERE role_id = ?", Long.class, roleId);
         if (assignments != null && assignments > 0) throw new AppException(ErrorCode.DATA_CONFLICT);
         audit(actor, "RBAC_ROLE_DELETED", role, List.of());
@@ -94,17 +96,31 @@ public class RoleAdministrationServiceImpl implements RoleAdministrationService 
     }
 
     private void protectPrivilegedAssignments(CustomUserPrincipal actor, UUID roleId) {
-        boolean superAdmin = actor.getAuthorities().stream()
-                .anyMatch(authority -> "ROLE_SUPER_ADMIN".equals(authority.getAuthority()));
-        if (superAdmin) return;
+        if (isSuperAdmin(actor)) return;
         Long protectedAssignments = jdbc.queryForObject("""
-                SELECT count(*) FROM user_roles ur
-                JOIN roles assigned_role ON assigned_role.id = ur.role_id
-                WHERE ur.role_id = ? AND assigned_role.code IN ('ROLE_ADMIN', 'ROLE_SUPER_ADMIN')
+                SELECT count(*) FROM user_roles target_ur
+                JOIN user_roles privileged_ur ON privileged_ur.user_id = target_ur.user_id
+                JOIN roles privileged_role ON privileged_role.id = privileged_ur.role_id
+                WHERE target_ur.role_id = ? AND privileged_role.code IN ('ROLE_ADMIN', 'ROLE_SUPER_ADMIN')
                 """, Long.class, roleId);
         if (protectedAssignments != null && protectedAssignments > 0) {
             throw new AppException(ErrorCode.HIERARCHY_VIOLATION);
         }
+    }
+
+    private void requireManageableCustomRole(CustomUserPrincipal actor, Role role) {
+        if (isSuperAdmin(actor)) return;
+        int actorMaxLevel = users.findByIdWithRolesAndPermissions(actor.getId())
+                .map(user -> user.getRoles().stream().mapToInt(Role::getLevel).max().orElse(0))
+                .orElse(0);
+        if (actorMaxLevel <= role.getLevel()) {
+            throw new AppException(ErrorCode.HIERARCHY_VIOLATION);
+        }
+    }
+
+    private static boolean isSuperAdmin(CustomUserPrincipal actor) {
+        return actor.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_SUPER_ADMIN".equals(authority.getAuthority()));
     }
 
     private void audit(CustomUserPrincipal actor, String action, Role role, List<String> codes) {

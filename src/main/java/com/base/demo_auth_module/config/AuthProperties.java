@@ -2,11 +2,15 @@
 package com.base.demo_auth_module.config;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.validator.constraints.time.DurationMin;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
+
+import java.time.Duration;
 
 @Getter
 @Setter
@@ -21,6 +25,14 @@ public class AuthProperties {
     private int accountLockDurationMinutes = 15;
 
     private boolean secureCookies = true;
+
+    @NotNull
+    @DurationMin(seconds = 60)
+    private Duration sessionAbsoluteLifetime = Duration.ofDays(30);
+
+    @NotNull
+    @DurationMin(seconds = 60)
+    private Duration sessionIdleTimeout = Duration.ofDays(7);
 
     @Positive private int registerIpPerHour = 10;
     @Positive private int registerAccountPerHour = 5;
